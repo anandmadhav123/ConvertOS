@@ -1,0 +1,13 @@
+# ConvertOS runtime dependencies (Python >= 3.12; developed and tested on CPython 3.13).
+#
+# Pillow is pinned exactly: it parses untrusted uploads, so upgrades should be deliberate and re-verified
+# with the full test suite. 13.0.0 fixes the 24 advisories open against 11.3.0 (PSD / TIFF / BMP-RLE /
+# JPEG 2000 / FPX decoder memory-safety bugs among them).
+Pillow==13.0.0
+numpy==2.5.5
+
+# Optional, only for STORAGE_BACKEND=s3:
+#   boto3>=1.44
+#
+# Deliberately NOT installed: olefile. Without it Pillow cannot open FlashPix/MIC containers at all.
+

@@ -1,0 +1,1260 @@
+#!/usr/bin/env python3
+"""ConvertOS Production-Hardened Multi-Threaded HTTP Server (Phase 1).
+
+Architecture:
+  - Pluggable StorageAdapter (Local Disk default, AWS S3 / Cloudflare R2 / MinIO via STORAGE_BACKEND=s3)
+  - Persistent SQLite metadata store (WAL mode) so Pause/Resume survives restarts
+  - Automatic 1-hour privacy TTL sweeper (purges expired uploads, chunks, and outputs)
+  - HMAC-SHA256 signed per-browser session cookies (strict cross-user isolation)
+  - Magic-byte file signature validation (blocks spoofed scripts/executables)
+  - Per-IP sliding-window rate limiter + hardened security headers
+  - Full HTTP 206 Byte-Range streaming for resumable downloads
+"""
+
+import hmac
+import io
+import json
+import mimetypes
+import os
+import re
+import shutil
+import sys
+import tempfile
+import urllib.parse
+import uuid
+import zipfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+MIN_PYTHON = (3, 12)
+if sys.version_info < MIN_PYTHON:
+    sys.exit(
+        f"ConvertOS requires Python {'.'.join(map(str, MIN_PYTHON))}+ (this is {sys.version.split()[0]} at "
+        f"{sys.executable}). Use the project venv: .venv/bin/python server/app.py -- see README.md."
+    )
+
+SERVER_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SERVER_DIR.parent
+if str(SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVER_DIR))
+
+from converter import (
+    ALLOWED_INPUT_KINDS,
+    HAS_SIPS,
+    PILLOW_OPENERS,
+    ImageTooLargeError,
+    UnsupportedImageError,
+    available_input_kinds,
+    convert_image,
+    generate_sample_png,
+    open_any_image,
+)
+from formats import DEFAULT_OPTIONS, FORMAT_DEFINITIONS, RESOLUTION_PRESETS, SMART_PRESETS
+from passport_engine import generate_sample_portrait_png, process_passport_photo
+from passport_specs import PASSPORT_COUNTRIES
+from security import (
+    ALLOW_IFRAME_EMBED,
+    SECURITY_HEADERS,
+    RateLimiter,
+    SessionManager,
+    parse_trusted_proxies,
+    resolve_client_ip,
+    validate_image_magic_bytes,
+)
+from maintenance import Maintenance, WorkArea
+from state_store import DEFAULT_RETENTION_SECONDS, StateStore
+from storage_adapter import StorageBackend, create_storage_backend
+from studio_engine import inspect_image_details, process_batch_compose, process_studio_edit
+
+PUBLIC_DIR = PROJECT_ROOT / "public"
+DATA_ROOT = PROJECT_ROOT / ".convertos-data"
+WORK_TMP_DIR = DATA_ROOT / "work"  # re-pointed at this process's own locked work dir by init_runtime()
+
+PORT = int(os.environ.get("PORT", "8080"))
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB strict upload limit
+MAX_CHUNK_BYTES = 8 * 1024 * 1024  # largest single chunk PUT (the browser uploader uses <= 1 MB)
+MAX_TOTAL_CHUNKS = 4096  # bounds per-upload DB rows / chunk files / /complete work
+MAX_JSON_BODY_BYTES = 1024 * 1024  # JSON API request bodies
+SOCKET_TIMEOUT_SECONDS = int(os.environ.get("SOCKET_TIMEOUT_SECONDS", "120"))
+SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "60"))
+# Unreferenced stored objects / chunk sets older than this are removed by the maintenance sweep.
+ORPHAN_GRACE_SECONDS = max(60, int(os.environ.get("ORPHAN_GRACE_SECONDS", "900")))
+# Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For may be trusted (default: none).
+TRUSTED_PROXIES = parse_trusted_proxies(os.environ.get("TRUSTED_PROXIES", ""))
+# Bearer token for GET /api/metrics; the endpoint is disabled (404) when unset.
+METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
+
+# Every upload / conversion id is a server-generated UUID4. Routes accept nothing else, so values such as
+# ".", "..", "%2e%2e" or "a/b" can never reach the storage layer.
+ID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+# Stored uploads get an extension chosen from the *sniffed* file signature -- never from the user's filename,
+# which previously let "x.html" / "x.js" image polyglots be served back as text/html or JavaScript.
+CANONICAL_EXT = {
+    "png": ".png", "jpeg": ".jpg", "gif": ".gif", "webp": ".webp", "avif": ".avif", "bmp": ".bmp",
+    "tiff": ".tiff", "ico": ".ico", "heic": ".heic", "psd": ".psd", "jp2": ".jp2", "qoi": ".qoi", "ppm": ".ppm",
+}
+# The only Content-Types user-supplied bytes are ever served inline with; anything else is forced to download.
+INLINE_IMAGE_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon", ".tif": "image/tiff", ".tiff": "image/tiff",
+    ".heic": "image/heic",
+}
+USER_CONTENT_CSP = "sandbox"  # second, stricter CSP for stored user files (defence in depth)
+
+
+class BodyError(Exception):
+    """Request body is missing, malformed, oversized or truncated."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/avif", ".avif")
+mimetypes.add_type("image/heic", ".heic")
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
+# Singletons initialized in init_runtime()
+storage: StorageBackend
+state: StateStore
+sessions: SessionManager
+rate_limiter: RateLimiter
+work_area: WorkArea
+maintenance: Maintenance
+
+
+def init_runtime() -> None:
+    global storage, state, sessions, rate_limiter, work_area, maintenance, WORK_TMP_DIR
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    storage = create_storage_backend(DATA_ROOT)
+    state = StateStore(DATA_ROOT / "convertos.db", retention_seconds=DEFAULT_RETENTION_SECONDS)
+    sessions = SessionManager(DATA_ROOT / ".secret")
+    rate_limiter = RateLimiter()
+    # Per-process scratch dir held under an flock: crashed processes' temp files are detectable & reclaimable
+    work_area = WorkArea(DATA_ROOT / "work")
+    WORK_TMP_DIR = work_area.dir
+    maintenance = Maintenance(
+        DATA_ROOT,
+        storage,
+        state,
+        work_area,
+        retention_seconds=state.retention_seconds,
+        orphan_grace_seconds=ORPHAN_GRACE_SECONDS,
+    )
+    # Sweep anything that expired or was orphaned while the server was down, then keep sweeping periodically
+    state.purge_expired(storage)
+    maintenance.run()
+    state.start_sweeper(storage, interval_sec=SWEEP_INTERVAL_SECONDS, extra_tasks=[maintenance.run])
+
+
+def _persist_output_record(
+    result: Dict[str, Any],
+    upload_id: str,
+    owner_sid: str,
+) -> None:
+    """Persist converted output + optional sidecar preview into StorageBackend & SQLite."""
+    cid = result["conversionId"]
+    out_local = Path(result["outputPath"])
+    prev_local = Path(result["previewPath"])
+
+    out_key = f"outputs/{cid}/{result['outputName']}"
+    storage.put_object(out_key, out_local, content_type=result["mimeType"])
+
+    if prev_local.resolve() == out_local.resolve():
+        prev_key = out_key
+    else:
+        prev_key = f"outputs/{cid}/preview.png"
+        storage.put_object(prev_key, prev_local, content_type="image/png")
+
+    state.save_conversion(
+        conversion_id=cid,
+        upload_id=upload_id,
+        owner_sid=owner_sid,
+        output_name=result["outputName"],
+        storage_key=out_key,
+        preview_key=prev_key,
+        fmt=result["format"],
+        mime_type=result["mimeType"],
+        size=int(result["size"]),
+        width=int(result["width"]),
+        height=int(result["height"]),
+        duration_ms=int(result.get("durationMs", 1)),
+    )
+
+    # Clean up ephemeral staging work dir
+    shutil.rmtree(out_local.parent, ignore_errors=True)
+
+
+class ConvertOSHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = SOCKET_TIMEOUT_SECONDS  # stalled sockets / half-sent bodies cannot pin a worker thread forever
+
+    def parse_request(self) -> bool:
+        # Per-request state (one handler instance serves every request on a keep-alive connection)
+        self._body_consumed = False
+        self._cached_body: Optional[bytes] = None
+        self._cached_json: Optional[Dict[str, Any]] = None
+        return super().parse_request()
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        try:
+            sys.stdout.write(f"[ConvertOS] {self.address_string()} - {fmt % args}\n")
+            sys.stdout.flush()
+        except OSError:
+            pass
+
+    def send_error(self, code: int, message: Optional[str] = None, explain: Optional[str] = None) -> None:
+        """Framework-generated errors (malformed request line, unsupported method, oversized URI/headers, bad
+        HTTP version) get the same security headers as every other response and a JSON body, not stdlib HTML."""
+        try:
+            short, long_msg = self.responses[code]
+        except KeyError:
+            short, long_msg = "Error", "Error"
+        message = message or short
+        self.log_error("code %d, message %s", code, message)
+        if getattr(self, "request_version", "") in ("", "HTTP/0.9"):
+            # The request line was unparseable: answer with a real status line + headers, not a bare 0.9 body
+            self.request_version = "HTTP/1.0"
+        body = json.dumps({"error": message, "detail": explain or long_msg}).encode("utf-8")
+        self.send_response(code, short)
+        self._write_security_headers()
+        self.send_header("Connection", "close")
+        no_body = code < 200 or code in (HTTPStatus.NO_CONTENT, HTTPStatus.RESET_CONTENT, HTTPStatus.NOT_MODIFIED)
+        if no_body or getattr(self, "command", None) == "HEAD":
+            self.send_header("Content-Length", "0" if no_body else str(len(body)))
+            self.end_headers()
+            return
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _client_ip(self) -> str:
+        peer = self.client_address[0] if self.client_address else "unknown"
+        headers = getattr(self, "headers", None)
+        return resolve_client_ip(peer, headers.get("X-Forwarded-For") if headers else None, TRUSTED_PROXIES)
+
+    def _has_unread_body(self) -> bool:
+        headers = getattr(self, "headers", None)
+        if headers is None or getattr(self, "_body_consumed", True):
+            return False
+        if headers.get("Transfer-Encoding"):
+            return True
+        try:
+            return int(headers.get("Content-Length") or 0) > 0
+        except ValueError:
+            return True
+
+    def _check_rate_limit(self, bucket: str) -> bool:
+        allowed, retry_after = rate_limiter.check(self._client_ip(), bucket=bucket)
+        if not allowed:
+            state.stats["rateLimitRejections"] += 1
+            body = json.dumps(
+                {"error": "Too many requests. Please slow down briefly.", "retryAfter": retry_after}
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
+            self._write_security_headers()
+            self.send_header("Retry-After", str(retry_after))
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return False
+        return True
+
+    def _issue_session(self) -> Tuple[str, str, str]:
+        """Mint a new signed session. Returns (sid, token, Set-Cookie header value)."""
+        new_sid, token = sessions.create_token()
+        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        return new_sid, token, sessions.build_set_cookie_header(
+            token, secure=is_https, cross_site=ALLOW_IFRAME_EMBED
+        )
+
+    def _resolve_caller_session(self, issue_if_missing: bool = False) -> Tuple[Optional[str], Optional[str]]:
+        """Returns (verified_sid, new_set_cookie_header_if_issued)."""
+        sid, _had_invalid = sessions.extract_session(self.headers)
+        if sid:
+            return sid, None
+        if issue_if_missing:
+            new_sid, _token, set_cookie = self._issue_session()
+            return new_sid, set_cookie
+        return None, None
+
+    def _write_security_headers(self, set_cookie: Optional[str] = None) -> None:
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
+        if self._has_unread_body():
+            # Answering before the request body was read (auth/validation failure): the unread bytes would be
+            # parsed as the next request on this keep-alive connection, so close it instead.
+            self.send_header("Connection", "close")
+            self.close_connection = True
+
+    def _send_json(
+        self,
+        status: int,
+        payload: Any,
+        set_cookie: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self._write_security_headers(set_cookie=set_cookie)
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(
+        self,
+        status: int,
+        data: bytes,
+        content_type: str,
+        download_name: Optional[str] = None,
+        cache_control: str = "no-store",
+        set_cookie: Optional[str] = None,
+    ) -> None:
+        self.send_response(status)
+        self._write_security_headers(set_cookie=set_cookie)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache_control)
+        if download_name:
+            safe_disp = download_name.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_disp}"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_static_file(
+        self,
+        filepath: Path,
+        content_type: Optional[str] = None,
+        cache_control: str = "no-cache",
+        set_cookie: Optional[str] = None,
+    ) -> None:
+        if not filepath.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found."})
+            return
+        ctype = content_type or mimetypes.guess_type(str(filepath))[0] or "application/octet-stream"
+        size = filepath.stat().st_size
+        self.send_response(HTTPStatus.OK)
+        self._write_security_headers(set_cookie=set_cookie)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        with open(filepath, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, length=65536)
+
+    def _send_stored_object(
+        self,
+        storage_key: str,
+        content_type: str,
+        download_name: Optional[str] = None,
+        cache_control: str = "no-store",
+        head_only: bool = False,
+    ) -> None:
+        total_size = storage.get_size(storage_key)
+        if total_size is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Stored file not found or expired."})
+            return
+
+        range_header = self.headers.get("Range")
+        start = 0
+        end = total_size - 1
+        status = HTTPStatus.OK
+
+        if range_header and total_size > 0:
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+            if m:
+                start_s, end_s = m.group(1), m.group(2)
+                if start_s == "" and end_s != "":
+                    suffix = int(end_s)
+                    start = max(0, total_size - suffix)
+                    end = total_size - 1
+                else:
+                    start = int(start_s) if start_s else 0
+                    end = int(end_s) if end_s else total_size - 1
+                    end = min(end, total_size - 1)
+
+                if start < 0 or start >= total_size or start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self._write_security_headers()
+                    self.send_header("Content-Range", f"bytes */{total_size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = HTTPStatus.PARTIAL_CONTENT
+
+        content_length = max(0, end - start + 1) if total_size > 0 else 0
+        self.send_response(status)
+        self._write_security_headers()
+        self.send_header("Content-Security-Policy", USER_CONTENT_CSP)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(content_length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache_control)
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+        if download_name:
+            safe_disp = download_name.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_disp}"')
+        self.end_headers()
+
+        if head_only or content_length == 0:
+            return
+
+        for buf in storage.iter_range(storage_key, start, end, chunk_size=65536):
+            self.wfile.write(buf)
+
+    def _send_user_preview(self, storage_key: str, fallback_name: str) -> None:
+        """Serve a stored user image inline ONLY when its server-chosen extension is an allow-listed raster type.
+        Anything else (e.g. keys created by older versions from user filenames like .html/.js/.svg) is forced
+        to download as opaque bytes, so uploaded content can never execute in this origin."""
+        ctype = INLINE_IMAGE_TYPES.get(Path(storage_key).suffix.lower())
+        if ctype:
+            self._send_stored_object(storage_key, content_type=ctype, cache_control="private, max-age=1800")
+        else:
+            self._send_stored_object(
+                storage_key,
+                content_type="application/octet-stream",
+                download_name=fallback_name,
+                cache_control="private, max-age=1800",
+            )
+
+    def _read_body(self, max_bytes: int) -> bytes:
+        """Read exactly Content-Length bytes (once per request). Raises BodyError on oversize or truncation,
+        so a client that disconnects mid-chunk can never get a partial body stored as if it were complete."""
+        if self._cached_body is not None:
+            return self._cached_body
+        if self.headers.get("Transfer-Encoding"):
+            raise BodyError(HTTPStatus.LENGTH_REQUIRED, "Chunked request bodies are not supported; send Content-Length.")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            raise BodyError(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header.")
+        if length < 0:
+            raise BodyError(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header.")
+        if length > max_bytes:
+            raise BodyError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"Request body exceeds the {max_bytes:,}-byte limit.")
+        data = self.rfile.read(length) if length else b""
+        self._body_consumed = True
+        if len(data) != length:
+            self.close_connection = True
+            raise BodyError(
+                HTTPStatus.BAD_REQUEST, f"Incomplete request body: received {len(data):,} of {length:,} bytes."
+            )
+        self._cached_body = data
+        return data
+
+    def _read_json(self) -> Dict[str, Any]:
+        if self._cached_json is not None:
+            return self._cached_json
+        raw = self._read_body(MAX_JSON_BODY_BYTES)
+        if not raw:
+            self._cached_json = {}
+            return self._cached_json
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise BodyError(HTTPStatus.BAD_REQUEST, "Malformed JSON request body.")
+        if not isinstance(parsed, dict):
+            raise BodyError(HTTPStatus.BAD_REQUEST, "JSON request body must be an object.")
+        self._cached_json = parsed
+        return parsed
+
+    def _check_ownership(self, owner_sid: str, caller_sid: Optional[str]) -> bool:
+        if sessions.can_access(owner_sid, caller_sid):
+            return True
+        state.stats["authRejections"] += 1
+        self._send_json(
+            HTTPStatus.FORBIDDEN,
+            {"error": "Access denied: this photo belongs to another private session."},
+        )
+        return False
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._write_security_headers()
+        self.send_header("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_HEAD(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        m = re.fullmatch(rf"/api/outputs/({ID})/download", parsed.path)
+        if m:
+            conv_id = m.group(1)
+            caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+            rec = state.get_conversion(conv_id)
+            if not rec:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Converted file not found."})
+                return
+            if not self._check_ownership(rec["ownerSid"], caller_sid):
+                return
+            self._send_stored_object(
+                rec["storageKey"],
+                content_type=rec["mimeType"],
+                download_name=rec["outputName"],
+                cache_control="no-store",
+                head_only=True,
+            )
+            return
+        self.send_response(HTTPStatus.NOT_FOUND)
+        self._write_security_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/") and not self._check_rate_limit("general"):
+            return
+
+        if path == "/api/health":
+            _, set_cookie = self._resolve_caller_session(issue_if_missing=True)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "engine": "Pillow + macOS CoreGraphics" if HAS_SIPS else "Pillow",
+                    "storageBackend": storage.name,
+                    "persistence": "sqlite-wal",
+                    "retentionMinutes": max(1, state.retention_seconds // 60),
+                    "sessionIsolation": True,
+                    "magicByteValidation": True,
+                    "maxUploadBytes": MAX_UPLOAD_BYTES,
+                    "maxUploadMb": MAX_UPLOAD_BYTES // (1024 * 1024),
+                    "resumableUpload": True,
+                    "resumableDownload": True,
+                    "heicSupported": HAS_SIPS,
+                    "inputFormats": list(available_input_kinds()),
+                    "formats": [f["id"] for f in FORMAT_DEFINITIONS],
+                },
+                set_cookie=set_cookie,
+            )
+            return
+
+        if path == "/api/metrics":
+            # Operational metrics are for operators only: disabled unless METRICS_TOKEN is configured, and then
+            # require "Authorization: Bearer <METRICS_TOKEN>".
+            if not METRICS_TOKEN:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+                return
+            auth = self.headers.get("Authorization", "")
+            supplied = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+            if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), METRICS_TOKEN.encode("utf-8")):
+                state.stats["authRejections"] += 1
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"error": "Metrics require a valid bearer token."},
+                    extra_headers={"WWW-Authenticate": 'Bearer realm="convertos-metrics"'},
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "storageBackend": storage.name,
+                    **state.get_metrics(),
+                },
+            )
+            return
+
+        if path == "/api/formats":
+            formats = [f for f in FORMAT_DEFINITIONS if f["id"] != "heic" or HAS_SIPS]
+            presets = [p for p in SMART_PRESETS if p["patch"].get("format") != "heic" or HAS_SIPS]
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "formats": formats,
+                    "resolutionPresets": RESOLUTION_PRESETS,
+                    "smartPresets": presets,
+                    "defaultOptions": DEFAULT_OPTIONS,
+                },
+            )
+            return
+
+        if path == "/api/passport-specs":
+            self._send_json(HTTPStatus.OK, {"countries": PASSPORT_COUNTRIES})
+            return
+
+        if path == "/api/sample-portrait":
+            try:
+                data, filename = generate_sample_portrait_png()
+                self.send_response(HTTPStatus.OK)
+                self._write_security_headers()
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Sample-Filename", filename)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        if path == "/api/sample-image":
+            variant = (query.get("variant") or ["aurora"])[0]
+            try:
+                data, filename = generate_sample_png(variant)
+                self.send_response(HTTPStatus.OK)
+                self._write_security_headers()
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("X-Sample-Filename", filename)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+
+        # GET /api/uploads/<id>/status
+        m = re.fullmatch(rf"/api/uploads/({ID})/status", path)
+        if m:
+            upload_id = m.group(1)
+            session = state.get_upload(upload_id)
+            if not session:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Upload session not found."})
+                return
+            if not self._check_ownership(session["ownerSid"], caller_sid):
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "uploadId": upload_id,
+                    "status": session["status"],
+                    "totalChunks": session["totalChunks"],
+                    "uploadedChunks": session["uploadedChunksList"],
+                    "bytesReceived": session["bytesReceived"],
+                    "fileSize": session["fileSize"],
+                },
+            )
+            return
+
+        # GET /api/uploads/<id>/preview
+        m = re.fullmatch(rf"/api/uploads/({ID})/preview", path)
+        if m:
+            upload_id = m.group(1)
+            session = state.get_upload(upload_id)
+            if not session or not session.get("previewKey"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Preview not available."})
+                return
+            if not self._check_ownership(session["ownerSid"], caller_sid):
+                return
+            self._send_user_preview(session["previewKey"], fallback_name=f"{upload_id}.bin")
+            return
+
+        # GET /api/uploads/<id>/inspect
+        m = re.fullmatch(rf"/api/uploads/({ID})/inspect", path)
+        if m:
+            upload_id = m.group(1)
+            session = state.get_upload(upload_id)
+            if not session or session.get("status") != "completed" or not session.get("storageKey"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Completed upload not found."})
+                return
+            if not self._check_ownership(session["ownerSid"], caller_sid):
+                return
+            work_dir = Path(tempfile.mkdtemp(prefix="inspect_", dir=WORK_TMP_DIR))
+            try:
+                local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
+                details = inspect_image_details(local_src, work_dir)
+                self._send_json(HTTPStatus.OK, details)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # GET /api/outputs/<id>/preview
+        m = re.fullmatch(rf"/api/outputs/({ID})/preview", path)
+        if m:
+            conv_id = m.group(1)
+            rec = state.get_conversion(conv_id)
+            if not rec:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Converted preview not found."})
+                return
+            if not self._check_ownership(rec["ownerSid"], caller_sid):
+                return
+            self._send_user_preview(rec["previewKey"], fallback_name=rec["outputName"])
+            return
+
+        # GET /api/outputs/<id>/download
+        m = re.fullmatch(rf"/api/outputs/({ID})/download", path)
+        if m:
+            conv_id = m.group(1)
+            rec = state.get_conversion(conv_id)
+            if not rec:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Converted file not found."})
+                return
+            if not self._check_ownership(rec["ownerSid"], caller_sid):
+                return
+            self._send_stored_object(
+                rec["storageKey"],
+                content_type=rec["mimeType"],
+                download_name=rec["outputName"],
+                cache_control="no-store",
+            )
+            return
+
+        # Serve static frontend files from public/ (issue signed session cookie on index load)
+        rel = "index.html" if path in ("/", "") else path.lstrip("/")
+        target = (PUBLIC_DIR / rel).resolve()
+        set_cookie = None
+        if rel == "index.html":
+            _, set_cookie = self._resolve_caller_session(issue_if_missing=True)
+
+        if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
+            if not path.startswith("/api/"):
+                self._send_static_file(
+                    PUBLIC_DIR / "index.html",
+                    content_type="text/html; charset=utf-8",
+                    set_cookie=set_cookie,
+                )
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+            return
+
+        self._send_static_file(target, cache_control="no-cache", set_cookie=set_cookie)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        bucket = "process" if path in ("/api/convert", "/api/passport/process", "/api/studio/process", "/api/batch/compose") else "general"
+        if not self._check_rate_limit(bucket):
+            return
+
+        try:
+            self._read_json()  # read + validate the body once, up front (bounded, never truncated)
+        except BodyError as exc:
+            self._send_json(exc.status, {"error": exc.message})
+            return
+
+        caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+
+        # 1. Initialize resumable upload
+        if path == "/api/uploads/init":
+            try:
+                body = self._read_json()
+                filename = str(body.get("filename", "")).strip()[:255]
+                file_size = int(body.get("fileSize", 0))
+                chunk_size = int(body.get("chunkSize", 131072))
+                total_chunks = int(body.get("totalChunks", 0))
+                mime_type = str(body.get("mimeType", "application/octet-stream"))[:127]
+
+                if not filename or file_size <= 0 or total_chunks < 1:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid upload parameters."})
+                    return
+
+                if file_size > MAX_UPLOAD_BYTES:
+                    self._send_json(
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        {
+                            "error": f"File exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB upload limit.",
+                            "maxUploadBytes": MAX_UPLOAD_BYTES,
+                        },
+                    )
+                    return
+
+                # Chunk geometry must be self-consistent: every chunk except the last is exactly chunkSize bytes,
+                # so the server can verify each chunk's length and the total can never exceed fileSize.
+                expected_chunks = -(-file_size // chunk_size) if chunk_size > 0 else 0
+                if (
+                    chunk_size < 1
+                    or chunk_size > MAX_CHUNK_BYTES
+                    or total_chunks != expected_chunks
+                    or total_chunks > MAX_TOTAL_CHUNKS
+                ):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {
+                            "error": (
+                                "Invalid chunk geometry: totalChunks must equal ceil(fileSize / chunkSize), "
+                                f"chunkSize <= {MAX_CHUNK_BYTES:,} B and totalChunks <= {MAX_TOTAL_CHUNKS}."
+                            ),
+                        },
+                    )
+                    return
+
+                # Cookieless API clients get their own signed session (cookie + token) instead of a shared
+                # "anonymous" owner that anyone holding the upload id could use.
+                session_token = set_cookie = None
+                owner_sid = caller_sid
+                if not owner_sid:
+                    owner_sid, session_token, set_cookie = self._issue_session()
+
+                upload_id = str(uuid.uuid4())
+                state.create_upload(
+                    upload_id=upload_id,
+                    owner_sid=owner_sid,
+                    original_name=filename,
+                    mime_type=mime_type,
+                    file_size=file_size,
+                    chunk_size=chunk_size,
+                    total_chunks=total_chunks,
+                )
+
+                payload: Dict[str, Any] = {
+                    "uploadId": upload_id,
+                    "uploadedChunks": [],
+                    "totalChunks": total_chunks,
+                    "expiresInSeconds": state.retention_seconds,
+                }
+                if session_token:
+                    payload["sessionToken"] = session_token  # for clients that send X-ConvertOS-Session
+                self._send_json(HTTPStatus.OK, payload, set_cookie=set_cookie)
+            except (TypeError, ValueError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid upload parameters."})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        # 2. Complete upload: assemble chunks -> magic-byte check -> inspect -> store object
+        m = re.fullmatch(rf"/api/uploads/({ID})/complete", path)
+        if m:
+            upload_id = m.group(1)
+            session = state.get_upload(upload_id)
+            if not session:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Upload session not found."})
+                return
+            if not self._check_ownership(session["ownerSid"], caller_sid):
+                return
+            if session["status"] == "completed":
+                self._send_json(HTTPStatus.CONFLICT, {"error": "Upload already completed."})
+                return
+
+            total_chunks = session["totalChunks"]
+            received = session["receivedChunks"]
+            if len(received) < total_chunks:
+                missing = [i for i in range(total_chunks) if i not in received]
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"Missing {len(missing)} chunk(s).", "missingChunks": missing[:200]},
+                )
+                return
+
+            work_dir = Path(tempfile.mkdtemp(prefix="assemble_", dir=WORK_TMP_DIR))
+            try:
+                staged = work_dir / f"{upload_id}.upload"
+                storage.assemble_chunks(upload_id, total_chunks, staged)
+                storage.delete_chunks(upload_id)
+
+                actual_size = staged.stat().st_size
+                if actual_size != session["fileSize"] or actual_size > MAX_UPLOAD_BYTES:
+                    state.delete_upload(upload_id, storage)
+                    self._send_json(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        {"error": f"Assembled upload is {actual_size:,} B but {session['fileSize']:,} B were declared."},
+                    )
+                    return
+
+                # Strict Magic-Byte validation (blocks spoofed HTML/JS/ZIP/EXE files!)
+                is_valid_sig, sig_info = validate_image_magic_bytes(staged)
+                if not is_valid_sig:
+                    state.stats["magicByteRejections"] += 1
+                    state.delete_upload(upload_id, storage)
+                    self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": sig_info})
+                    return
+
+                # Extension comes from the verified signature, NOT the user-supplied filename
+                ext = CANONICAL_EXT.get(sig_info, ".img")
+                assembled_local = staged.with_name(f"{upload_id}{ext}")
+                staged.rename(assembled_local)
+
+                img, meta = open_any_image(assembled_local, work_dir, load_pixels=False)
+
+                storage_key = f"uploads/{upload_id}{ext}"
+                storage.put_object(
+                    storage_key,
+                    assembled_local,
+                    content_type=INLINE_IMAGE_TYPES.get(ext, "application/octet-stream"),
+                )
+
+                web_friendly = {"jpeg", "jpg", "png", "webp", "gif", "avif"}
+                if meta["format"] in web_friendly and ext in INLINE_IMAGE_TYPES:
+                    preview_key = storage_key
+                else:
+                    preview_local = work_dir / f"{upload_id}.preview.png"
+                    img.convert("RGBA").save(preview_local, format="PNG", compress_level=4)
+                    preview_key = f"uploads/{upload_id}.preview.png"
+                    storage.put_object(preview_key, preview_local, content_type="image/png")
+                img.close()
+
+                state.mark_upload_completed(
+                    upload_id=upload_id,
+                    storage_key=storage_key,
+                    preview_key=preview_key,
+                    width=meta["width"],
+                    height=meta["height"],
+                    fmt=meta["format"],
+                    has_alpha=meta["hasAlpha"],
+                    actual_size=actual_size,
+                )
+
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "uploadId": upload_id,
+                        "originalName": session["originalName"],
+                        "size": actual_size,
+                        "width": meta["width"],
+                        "height": meta["height"],
+                        "format": meta["format"],
+                        "hasAlpha": meta["hasAlpha"],
+                        "previewUrl": f"/api/uploads/{upload_id}/preview",
+                    },
+                )
+            except ImageTooLargeError as exc:
+                state.delete_upload(upload_id, storage)
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:  # verified format not enabled / no decoder on this host
+                state.delete_upload(upload_id, storage)
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                state.delete_upload(upload_id, storage)  # chunks are already consumed; don't leave a dead session
+                self._send_json(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    {"error": f"Could not decode image: {exc}"},
+                )
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 3. Convert image
+        if path == "/api/convert":
+            work_dir = Path(tempfile.mkdtemp(prefix="conv_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                upload_id = str(body.get("uploadId", ""))
+                options = body.get("options") or {}
+
+                session = state.get_upload(upload_id)
+                if not session or session.get("status") != "completed" or not session.get("storageKey"):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Completed upload not found."})
+                    return
+                if not self._check_ownership(session["ownerSid"], caller_sid):
+                    return
+
+                local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
+                result = convert_image(local_src, session["originalName"], options, work_dir / "out")
+                _persist_output_record(result, upload_id=upload_id, owner_sid=session["ownerSid"])
+
+                public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
+                public_result["uploadId"] = upload_id
+                self._send_json(HTTPStatus.OK, public_result)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 3b. Process Passport / Visa compliant cropped photo
+        if path == "/api/passport/process":
+            work_dir = Path(tempfile.mkdtemp(prefix="pass_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                upload_id = str(body.get("uploadId", ""))
+                spec_id = str(body.get("specId", ""))
+                crop = body.get("crop") or {}
+                options = body.get("options") or {}
+
+                session = state.get_upload(upload_id)
+                if not session or session.get("status") != "completed" or not session.get("storageKey"):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Completed upload not found."})
+                    return
+                if not self._check_ownership(session["ownerSid"], caller_sid):
+                    return
+
+                local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
+                result = process_passport_photo(
+                    local_src, session["originalName"], spec_id, crop, options, work_dir / "out"
+                )
+                _persist_output_record(result, upload_id=upload_id, owner_sid=session["ownerSid"])
+                sheet = result.get("printSheet")
+                if sheet:
+                    _persist_output_record(sheet, upload_id=upload_id, owner_sid=session["ownerSid"])
+
+                public_result = {
+                    k: v for k, v in result.items() if k not in ("outputPath", "previewPath", "printSheet")
+                }
+                public_result["uploadId"] = upload_id
+                if sheet:
+                    public_result["printSheet"] = {
+                        k: v for k, v in sheet.items() if k not in ("outputPath", "previewPath")
+                    }
+                self._send_json(HTTPStatus.OK, public_result)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 3c. Studio Editor
+        if path == "/api/studio/process":
+            work_dir = Path(tempfile.mkdtemp(prefix="studio_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                upload_id = str(body.get("uploadId", ""))
+                edit = body.get("edit") or {}
+
+                session = state.get_upload(upload_id)
+                if not session or session.get("status") != "completed" or not session.get("storageKey"):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Completed upload not found."})
+                    return
+                if not self._check_ownership(session["ownerSid"], caller_sid):
+                    return
+
+                local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
+                result = process_studio_edit(local_src, session["originalName"], edit, work_dir / "out")
+                _persist_output_record(result, upload_id=upload_id, owner_sid=session["ownerSid"])
+
+                public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
+                public_result["uploadId"] = upload_id
+                self._send_json(HTTPStatus.OK, public_result)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 3d. Multi-Image Composer
+        if path == "/api/batch/compose":
+            work_dir = Path(tempfile.mkdtemp(prefix="compose_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                upload_ids = body.get("uploadIds") or []
+                mode = str(body.get("mode", "merge-pdf"))
+                options = body.get("options") or {}
+
+                if not caller_sid:
+                    self._check_ownership("", None)  # 403: composing requires the uploads' own session
+                    return
+                if not isinstance(upload_ids, list):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "uploadIds must be a list."})
+                    return
+
+                entries = []
+                owner_sid = caller_sid
+                for uid in upload_ids:
+                    s = state.get_upload(str(uid))
+                    if s and s.get("status") == "completed" and s.get("storageKey"):
+                        if not self._check_ownership(s["ownerSid"], caller_sid):
+                            return
+                        loc = storage.ensure_local(s["storageKey"], work_dir / f"{uid}_{Path(s['storageKey']).name}")
+                        entries.append((loc, s["originalName"]))
+
+                if len(entries) < 2:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Please upload at least 2 completed images to compose."},
+                    )
+                    return
+
+                result = process_batch_compose(entries, mode, options, work_dir / "out")
+                _persist_output_record(result, upload_id=str(upload_ids[0]), owner_sid=owner_sid)
+
+                public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
+                self._send_json(HTTPStatus.OK, public_result)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 4. Batch ZIP download
+        if path == "/api/outputs/batch-zip":
+            work_dir = Path(tempfile.mkdtemp(prefix="zip_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                ids = body.get("conversionIds") or []
+                recs = []
+                for cid in ids:
+                    rec = state.get_conversion(cid)
+                    if rec:
+                        if not self._check_ownership(rec["ownerSid"], caller_sid):
+                            return
+                        recs.append(rec)
+
+                if not recs:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "No matching converted files found."})
+                    return
+
+                buf = io.BytesIO()
+                used_names: Dict[str, int] = {}
+                with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for rec in recs:
+                        name = rec["outputName"]
+                        count = used_names.get(name, 0)
+                        used_names[name] = count + 1
+                        if count > 0:
+                            p = Path(name)
+                            name = f"{p.stem}-{count}{p.suffix}"
+                        loc = storage.ensure_local(rec["storageKey"], work_dir / f"{rec['conversionId']}_{name}")
+                        zf.write(loc, arcname=name)
+
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    buf.getvalue(),
+                    content_type="application/zip",
+                    download_name="ConvertOS-Batch.zip",
+                )
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint."})
+
+    def do_PUT(self) -> None:
+        if not self._check_rate_limit("chunks"):
+            return
+
+        parsed = urllib.parse.urlparse(self.path)
+        m = re.fullmatch(rf"/api/uploads/({ID})/chunks/(\d{{1,6}})", parsed.path)
+        if not m:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown PUT endpoint."})
+            return
+
+        upload_id = m.group(1)
+        chunk_idx = int(m.group(2))
+        caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+
+        session = state.get_upload(upload_id)
+        if not session:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Upload session not found."})
+            return
+        if not self._check_ownership(session["ownerSid"], caller_sid):
+            return
+        if session["status"] == "completed":
+            self._send_json(HTTPStatus.CONFLICT, {"error": "Upload already completed."})
+            return
+        total_chunks = session["totalChunks"]
+        if chunk_idx < 0 or chunk_idx >= total_chunks:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid chunk index."})
+            return
+
+        # Every chunk has an exact, server-known length (declared geometry validated at /init). Re-sending an
+        # index therefore replaces it byte-for-byte and the stored total can never exceed fileSize.
+        chunk_size = session["chunkSize"]
+        expected_len = (
+            chunk_size if chunk_idx < total_chunks - 1 else session["fileSize"] - chunk_size * (total_chunks - 1)
+        )
+        try:
+            declared_len = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            declared_len = -1
+        if expected_len <= 0 or expected_len > MAX_CHUNK_BYTES or declared_len != expected_len:
+            too_big = declared_len > expected_len
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE if too_big else HTTPStatus.BAD_REQUEST,
+                {"error": f"Chunk {chunk_idx} must be exactly {max(expected_len, 0):,} bytes (got {declared_len:,})."},
+            )
+            return
+
+        try:
+            data = self._read_body(max_bytes=expected_len)
+        except BodyError as exc:
+            self._send_json(exc.status, {"error": exc.message})
+            return
+
+        projected = session["bytesReceived"] + (0 if chunk_idx in session["receivedChunks"] else len(data))
+        if projected > min(MAX_UPLOAD_BYTES, session["fileSize"]):
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": f"Upload exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit."},
+            )
+            return
+
+        storage.save_chunk(upload_id, chunk_idx, data)
+        counts = state.record_chunk(upload_id, chunk_idx, len(data))
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "uploadId": upload_id,
+                "index": chunk_idx,
+                "receivedCount": counts["receivedCount"],
+                "totalChunks": total_chunks,
+                "bytesReceived": counts["bytesReceived"],
+            },
+        )
+
+    def do_DELETE(self) -> None:
+        if not self._check_rate_limit("general"):
+            return
+        parsed = urllib.parse.urlparse(self.path)
+        m = re.fullmatch(rf"/api/uploads/({ID})", parsed.path)
+        if not m:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown DELETE endpoint."})
+            return
+        upload_id = m.group(1)
+        caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+        session = state.get_upload(upload_id)
+        if not session:
+            # Never pass an id we know nothing about to the storage layer
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Upload session not found."})
+            return
+        if not self._check_ownership(session["ownerSid"], caller_sid):
+            return
+        state.delete_upload(upload_id, storage)
+        self._send_json(HTTPStatus.OK, {"ok": True})
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main() -> None:
+    init_runtime()
+    server = ReusableThreadingHTTPServer(("0.0.0.0", PORT), ConvertOSHandler)
+    print(f"ConvertOS Portal running at http://localhost:{PORT}")
+    print(
+        f"Storage: {storage.name} | Persistence: SQLite WAL | Privacy TTL: {state.retention_seconds // 60} min"
+    )
+    print(f"Engine: Pillow + {'macOS sips (HEIC enabled)' if HAS_SIPS else 'Standard'}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down ConvertOS...")
+        state.stop_sweeper()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConvertOS — Effortless Image Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23007AFF'/%3E%3Cstop offset='100%25' stop-color='%235856D6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M18 43L28 31L36 40L42 33L47 43H18Z' fill='white' fill-opacity='0.96'/%3E%3Ccircle cx='24' cy='24' r='4.2' fill='white' fill-opacity='0.9'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- Subtle ambient mesh backdrop -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+  </div>
+
+  <!-- Apple-style Translucent Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <rect width="28" height="28" rx="7.5" fill="url(#brandGrad)"/>
+            <path d="M7.5 19.2L12.2 13.6L15.8 17.7L18.4 14.5L21 19.2H7.5Z" fill="#fff" fill-opacity="0.96"/>
+            <circle cx="10.5" cy="10.6" r="1.9" fill="#fff" fill-opacity="0.9"/>
+            <defs>
+              <linearGradient id="brandGrad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#007AFF"/>
+                <stop offset="1" stop-color="#5856D6"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <span class="brand-name">ConvertOS</span>
+        <span class="brand-tag" id="engineBadge">Studio</span>
+      </div>
+
+      <!-- Apple-style Mode Switcher -->
+      <nav class="mode-switcher" aria-label="Workspace Mode">
+        <button class="mode-btn active" id="modeConverterBtn" type="button" data-mode="converter">
+          Converter
+        </button>
+        <button class="mode-btn" id="modeStudioBtn" type="button" data-mode="studio">
+          Studio Editor
+        </button>
+        <button class="mode-btn" id="modePassportBtn" type="button" data-mode="passport">
+          Passport &amp; Visa
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="queue-pill hidden" id="topQueuePill">
+          <span class="status-dot"></span>
+          <span id="topQueuePillText">0 images</span>
+        </div>
+
+        <button class="icon-pill-btn" id="sampleBtn" type="button" title="Load a high-res Retina studio sample image">
+          <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 3v2M10 15v2M3 10h2M15 10h2M5.05 5.05l1.4 1.4M13.55 13.55l1.4 1.4M14.95 5.05l-1.4 1.4M6.45 13.55l-1.4 1.4"/>
+            <circle cx="10" cy="10" r="2.8"/>
+          </svg>
+          <span>Try Sample</span>
+        </button>
+
+        <button class="icon-circle-btn" id="themeToggleBtn" type="button" aria-label="Toggle Light or Dark Appearance" title="Toggle Appearance">
+          <svg class="ico ico-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+            <circle cx="10" cy="10" r="3.4"/>
+            <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1"/>
+          </svg>
+          <svg class="ico ico-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16.2 11.7A6.6 6.6 0 0 1 8.3 3.8a6.7 6.7 0 1 0 7.9 7.9Z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Centered Studio Container -->
+  <main class="container">
+    <!-- Minimal Hero -->
+    <section class="hero" id="heroSection">
+      <h1 class="hero-title">Convert images.<br class="mobile-br"/> Zero typing.</h1>
+      <p class="hero-subtitle">
+        Drop your photos, tap a format and its parameters, and convert asynchronously with pause &amp; resume.
+      </p>
+    </section>
+
+    <!-- Primary Workspace Grid -->
+    <div class="workspace" id="workspace">
+      <!-- Left Column: Dropzone + Async Upload & Conversion Queue -->
+      <section class="stage-column">
+        <!-- Drop Zone (expands cleanly when empty, compacts gracefully once files exist) -->
+        <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Drop images or click to select files">
+          <input
+            type="file"
+            id="fileInput"
+            multiple
+            accept="image/*,.heic,.heif,.avif,.webp,.tif,.tiff,.bmp,.ico,.psd"
+            hidden
+          />
+          <div class="dropzone-content">
+            <div class="dropzone-glyph" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 24V11"/>
+                <path d="M12.5 16.5L18 11l5.5 5.5"/>
+                <path d="M8.5 24.5v1.8A3.2 3.2 0 0 0 11.7 29.5h12.6a3.2 3.2 0 0 0 3.2-3.2v-1.8"/>
+              </svg>
+            </div>
+            <div class="dropzone-copy">
+              <div class="dropzone-title">Drop images here</div>
+              <div class="dropzone-hint">PNG, JPG, WebP, AVIF, HEIC, TIFF, GIF, BMP · Max 50 MB · Paste with ⌘V</div>
+            </div>
+            <div class="dropzone-cta-row">
+              <button class="btn btn-primary" id="chooseFilesBtn" type="button">
+                Choose Images
+              </button>
+              <button class="btn btn-ghost sample-inline-btn" id="sampleInlineBtn" type="button">
+                Load Studio Sample
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Queue Card (shown when at least one file is added) -->
+        <div class="queue-panel hidden" id="queuePanel">
+          <div class="queue-header">
+            <div class="queue-meta">
+              <h2 class="queue-title" id="queueSummaryTitle">Queue</h2>
+              <span class="queue-sub" id="queueSummarySub">0 files</span>
+            </div>
+            <div class="queue-actions">
+              <button class="pill-action hidden" id="pauseAllBtn" type="button">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg>
+                <span>Pause All</span>
+              </button>
+              <button class="pill-action pill-action-blue hidden" id="resumeAllBtn" type="button">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3.3a.8.8 0 0 1 1.2-.68l7.5 4.7a.8.8 0 0 1 0 1.36l-7.5 4.7a.8.8 0 0 1-1.2-.68V3.3Z"/></svg>
+                <span>Resume All</span>
+              </button>
+              <button class="pill-action pill-action-green hidden" id="downloadZipBtn" type="button">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M5 7.8L8 10.8l3-3M3 13h10"/></svg>
+                <span>Download ZIP</span>
+              </button>
+              <button class="text-action" id="clearAllBtn" type="button">Clear</button>
+            </div>
+          </div>
+
+          <div class="queue-list" id="queueList" aria-live="polite"></div>
+
+          <!-- Multi-Image Composition Strip (appears automatically when 2+ photos are ready) -->
+          <div class="compose-bar hidden" id="composeBar">
+            <div class="compose-bar-left">
+              <span class="compose-label">Combine All</span>
+              <span class="compose-hint" id="composeHint">Merge, animate, or stitch uploaded images</span>
+            </div>
+            <div class="compose-actions">
+              <button class="pill-action pill-action-blue" id="composePdfBtn" type="button">Merge PDF</button>
+              <button class="pill-action" id="composeGifBtn" type="button">Animated GIF</button>
+              <button class="pill-action" id="composeCollageBtn" type="button">Grid Collage</button>
+              <button class="pill-action" id="composeStripBtn" type="button">Side-by-Side</button>
+            </div>
+          </div>
+
+          <!-- Composed Output Mini-Bar (with Resumable Download Pause/Resume) -->
+          <div class="compose-result hidden" id="composeResult">
+            <div class="compose-result-info">
+              <span class="progress-status-text status-converted" id="composeResultTitle">Composed Ready</span>
+              <span class="progress-detail" id="composeResultMeta"></span>
+            </div>
+            <div class="compose-result-actions">
+              <button class="pill-action pill-action-green" id="composeDownloadBtn" type="button">Download</button>
+              <button class="pill-action pill-action-orange hidden" id="composePauseBtn" type="button">Pause</button>
+              <button class="pill-action pill-action-blue hidden" id="composeResumeBtn" type="button">Resume</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Calm Feature Strip (only visible when empty) -->
+        <div class="highlights-strip" id="highlightsStrip">
+          <div class="highlight-item">
+            <div class="highlight-icon">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 10h12M10 4l6 6-6 6"/>
+              </svg>
+            </div>
+            <div>
+              <div class="highlight-title">Async Chunked Uploads</div>
+              <div class="highlight-desc">Pause and resume any file mid-transfer without restarting.</div>
+            </div>
+          </div>
+          <div class="highlight-item">
+            <div class="highlight-icon">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6.5" cy="6.5" r="2.5"/><circle cx="13.5" cy="13.5" r="2.5"/>
+                <path d="M9 6.5h7M4 13.5h7"/>
+              </svg>
+            </div>
+            <div>
+              <div class="highlight-title">Every Format Parameter</div>
+              <div class="highlight-desc">Dynamic sliders, toggles, and presets tailored to each format.</div>
+            </div>
+          </div>
+          <div class="highlight-item">
+            <div class="highlight-icon">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="14" height="12" rx="3"/>
+                <path d="M10 4v12"/>
+              </svg>
+            </div>
+            <div>
+              <div class="highlight-title">Visual Comparison</div>
+              <div class="highlight-desc">Inspect before &amp; after quality side by side before saving.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Sticky Apple-Style Zero-Typing Inspector -->
+      <aside class="inspector-column">
+        <div class="inspector-card">
+          <!-- Smart One-Click Presets -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label">Quick Presets</span>
+              <button class="reset-link" id="resetDefaultsBtn" type="button">Reset</button>
+            </div>
+            <div class="preset-strip" id="smartPresetStrip"></div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Output Format Picker -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label">Output Format</span>
+              <span class="format-tagline-pill" id="activeFormatTagline">Best for Web</span>
+            </div>
+            <div class="format-grid" id="formatGrid"></div>
+            <p class="format-description" id="activeFormatDesc"></p>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Format-Specific Parameters (dynamically updated with zero clutter) -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label" id="formatParamsHeading">WebP Parameters</span>
+            </div>
+            <div class="params-stack" id="formatParamsContainer"></div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Disclosure: Dimensions & Resize -->
+          <details class="disclosure" id="resizeDisclosure">
+            <summary class="disclosure-summary">
+              <span>Dimensions &amp; Resize</span>
+              <span class="disclosure-badge" id="resizeSummaryBadge">Original</span>
+            </summary>
+            <div class="disclosure-body" id="resizeParamsContainer"></div>
+          </details>
+
+          <div class="divider"></div>
+
+          <!-- Disclosure: Geometry & Tone -->
+          <details class="disclosure" id="toneDisclosure">
+            <summary class="disclosure-summary">
+              <span>Geometry &amp; Tone</span>
+              <span class="disclosure-badge" id="toneSummaryBadge">Default</span>
+            </summary>
+            <div class="disclosure-body" id="toneParamsContainer"></div>
+          </details>
+
+          <div class="divider"></div>
+
+          <!-- Disclosure: Privacy & Transfer -->
+          <details class="disclosure" id="workflowDisclosure">
+            <summary class="disclosure-summary">
+              <span>Privacy &amp; Transfer</span>
+              <span class="disclosure-badge" id="workflowSummaryBadge">Strip EXIF</span>
+            </summary>
+            <div class="disclosure-body" id="workflowParamsContainer"></div>
+          </details>
+
+          <!-- Sticky Primary Action Footer -->
+          <div class="inspector-footer">
+            <button class="btn btn-primary btn-convert-all" id="convertAllBtn" type="button" disabled>
+              <span id="convertAllLabel">Add Images to Convert</span>
+            </button>
+            <div class="inspector-recipe" id="inspectorRecipe">WebP · Quality 85% · Original Size</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Studio Editor Workspace (Crop, Filters, Remove BG, Blur/Pixelate, Watermark, Colors & EXIF) -->
+    <div class="workspace hidden" id="studioWorkspace">
+      <section class="stage-column">
+        <div class="dropzone" id="studioDropzone" role="button" tabindex="0" aria-label="Drop an image to edit">
+          <div class="dropzone-content">
+            <div class="dropzone-glyph" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="6" width="24" height="24" rx="6"/>
+                <path d="M12 24l6-7 4 4.5 3-3.5 4 6"/>
+                <circle cx="13.5" cy="13.5" r="2"/>
+              </svg>
+            </div>
+            <div class="dropzone-copy">
+              <div class="dropzone-title">Drop an image to edit</div>
+              <div class="dropzone-hint">Crop, Filters, Remove Backdrop, Blur/Pixelate, Watermark &amp; Color Palette · Max 50 MB</div>
+            </div>
+            <div class="dropzone-cta-row">
+              <button class="btn btn-primary" id="studioChooseBtn" type="button">Choose Image</button>
+              <button class="btn btn-ghost sample-inline-btn" id="studioSampleBtn" type="button">Load Sample</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shared Photo Filmstrip -->
+        <div class="passport-filmstrip-card hidden" id="studioFilmstripCard">
+          <div class="passport-filmstrip-header">
+            <span class="section-label">Your Photos</span>
+            <div class="passport-transfer-mini" id="studioTransferMini"></div>
+          </div>
+          <div class="passport-filmstrip" id="studioFilmstrip"></div>
+        </div>
+
+        <!-- Live Interactive Studio Canvas Card -->
+        <div class="crop-studio-card hidden" id="studioCanvasCard">
+          <div class="crop-studio-header">
+            <div>
+              <h2 class="queue-title" id="studioCanvasTitle">Studio Canvas</h2>
+              <span class="queue-sub" id="studioCanvasHint">Drag to pan · Scroll to zoom · Switch to Draw Blur to censor sensitive areas</span>
+            </div>
+            <div class="crop-quick-tools">
+              <div class="segmented studio-interact-seg">
+                <button class="seg-btn active" id="studioModePanBtn" type="button">Pan &amp; Crop</button>
+                <button class="seg-btn" id="studioModeBlurBtn" type="button">Draw Blur</button>
+              </div>
+              <button class="pill-action" id="studioResetAllBtn" type="button">Reset</button>
+            </div>
+          </div>
+
+          <div class="crop-stage-wrap">
+            <div class="crop-frame studio-frame" id="studioFrame">
+              <canvas id="studioCanvas"></canvas>
+              <div class="crop-dim-pill" id="studioDimPill">Original</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exported Studio Result Card -->
+        <div class="passport-result-card hidden" id="studioResultCard">
+          <div class="passport-result-grid">
+            <div class="passport-result-preview">
+              <img id="studioResultImg" alt="Edited studio output" />
+            </div>
+            <div class="passport-result-details">
+              <div class="passport-result-badge">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>
+                <span>Studio Export Ready</span>
+              </div>
+              <h3 class="passport-result-title" id="studioResultTitle">Edited Image</h3>
+              <div class="compliance-checklist" id="studioResultStats"></div>
+              <div class="passport-download-row">
+                <button class="btn btn-primary" id="studioDownloadBtn" type="button">Download Edited Image</button>
+              </div>
+              <div class="passport-dl-progress hidden" id="studioDlProgress">
+                <div class="passport-dl-top">
+                  <span class="progress-status-text" id="studioDlStatus">Downloading…</span>
+                  <div class="passport-dl-actions">
+                    <span class="progress-detail" id="studioDlDetail"></span>
+                    <button class="pill-action pill-action-orange hidden" id="studioDlPauseBtn" type="button">Pause</button>
+                    <button class="pill-action pill-action-blue hidden" id="studioDlResumeBtn" type="button">Resume</button>
+                  </div>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="studioDlFill"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: 4-Tab Apple Studio Inspector -->
+      <aside class="inspector-column">
+        <div class="inspector-card">
+          <div class="inspector-section" style="padding-bottom: 14px;">
+            <div class="segmented" id="studioTabBar">
+              <button class="seg-btn active" type="button" data-stab="crop">Crop</button>
+              <button class="seg-btn" type="button" data-stab="style">Style</button>
+              <button class="seg-btn" type="button" data-stab="privacy">Privacy</button>
+              <button class="seg-btn" type="button" data-stab="info">Info</button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Dynamic Panel Body -->
+          <div class="inspector-section">
+            <div class="params-stack" id="studioPanelBody"></div>
+          </div>
+
+          <!-- Sticky Export Footer -->
+          <div class="inspector-footer">
+            <div class="segmented" id="studioExportFmtSeg" style="margin-bottom: 4px;">
+              <button class="seg-btn active" type="button" data-sfmt="png">PNG</button>
+              <button class="seg-btn" type="button" data-sfmt="webp">WebP</button>
+              <button class="seg-btn" type="button" data-sfmt="jpeg">JPEG</button>
+              <button class="seg-btn" type="button" data-sfmt="avif">AVIF</button>
+            </div>
+            <button class="btn btn-primary btn-convert-all" id="studioApplyBtn" type="button" disabled>
+              <span id="studioApplyLabel">Add an Image to Edit</span>
+            </button>
+            <div class="inspector-recipe" id="studioRecipe">Original · No Filter · PNG</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Passport & Visa Photo Studio Workspace -->
+    <div class="workspace hidden" id="passportWorkspace">
+      <!-- Left Column: Photo Strip + Interactive Biometric Cropper + Compliant Output -->
+      <section class="stage-column">
+        <!-- Empty / Compact Dropzone for Passport Studio -->
+        <div class="dropzone" id="passportDropzone" role="button" tabindex="0" aria-label="Drop portrait photo or click to choose">
+          <div class="dropzone-content">
+            <div class="dropzone-glyph" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="13.5" r="4.5"/>
+                <path d="M9.5 27.5c1.5-4.3 4.8-6.5 8.5-6.5s7 2.2 8.5 6.5"/>
+                <rect x="5" y="5" width="26" height="26" rx="7"/>
+              </svg>
+            </div>
+            <div class="dropzone-copy">
+              <div class="dropzone-title">Drop your portrait photo</div>
+              <div class="dropzone-hint">Auto-cropped to official country dimensions &amp; portal KB limits · Max 50 MB · Async Pause/Resume</div>
+            </div>
+            <div class="dropzone-cta-row">
+              <button class="btn btn-primary" id="passportChooseBtn" type="button">Choose Photo</button>
+              <button class="btn btn-ghost sample-inline-btn" id="passportSampleBtn" type="button">Try Portrait Sample</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Uploaded Photo Selector Strip + Live Transfer Bar -->
+        <div class="passport-filmstrip-card hidden" id="passportFilmstripCard">
+          <div class="passport-filmstrip-header">
+            <span class="section-label">Your Photos</span>
+            <div class="passport-transfer-mini" id="passportTransferMini"></div>
+          </div>
+          <div class="passport-filmstrip" id="passportFilmstrip"></div>
+        </div>
+
+        <!-- Interactive Cropper Studio Card -->
+        <div class="crop-studio-card hidden" id="cropStudioCard">
+          <div class="crop-studio-header">
+            <div>
+              <h2 class="queue-title" id="cropSpecHeader">India · Indian Passport</h2>
+              <span class="queue-sub" id="cropSpecSub">Drag to align eyes with the biometric guide · Scroll or slide to zoom</span>
+            </div>
+            <div class="crop-quick-tools">
+              <button class="pill-action" id="cropRotateBtn" type="button" title="Rotate 90° clockwise">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 2.5V6H9.5"/></svg>
+                <span>Rotate</span>
+              </button>
+              <button class="pill-action" id="cropResetBtn" type="button" title="Reset framing">
+                <span>Center</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="crop-stage-wrap">
+            <div class="crop-frame" id="cropFrame">
+              <canvas id="cropCanvas"></canvas>
+              <!-- Official Biometric Face Guide Overlay -->
+              <svg class="biometric-overlay" id="biometricOverlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <!-- Eye level horizontal reference -->
+                <line id="bioEyeLine" x1="8" y1="42" x2="92" y2="42" stroke="rgba(10,132,255,0.85)" stroke-width="0.6" stroke-dasharray="2.5 2"/>
+                <!-- Crown & Chin bounds -->
+                <line id="bioCrownLine" x1="28" y1="10" x2="72" y2="10" stroke="rgba(255,255,255,0.85)" stroke-width="0.55" stroke-dasharray="2 2"/>
+                <line id="bioChinLine" x1="30" y1="78" x2="70" y2="78" stroke="rgba(255,255,255,0.85)" stroke-width="0.55" stroke-dasharray="2 2"/>
+                <!-- Face oval guide -->
+                <ellipse id="bioHeadOval" cx="50" cy="44" rx="22" ry="32" fill="none" stroke="rgba(255,255,255,0.9)" stroke-width="0.7" stroke-dasharray="3 2.2"/>
+                <!-- Center vertical axis -->
+                <line x1="50" y1="6" x2="50" y2="94" stroke="rgba(255,255,255,0.35)" stroke-width="0.45" stroke-dasharray="2 2.5"/>
+              </svg>
+              <div class="crop-dim-pill" id="cropDimPill">630 × 810 px</div>
+            </div>
+          </div>
+
+          <div class="crop-sliders-bar">
+            <div class="crop-slider-col">
+              <div class="param-header">
+                <span class="param-label">Zoom</span>
+                <span class="param-value-pill" id="cropZoomVal">1.00×</span>
+              </div>
+              <input type="range" class="apple-slider" id="cropZoomSlider" min="1" max="3" step="0.01" value="1" />
+              <div class="stops-row">
+                <button type="button" class="stop-btn" data-zoom="1">Fit</button>
+                <button type="button" class="stop-btn" data-zoom="1.25">1.25×</button>
+                <button type="button" class="stop-btn" data-zoom="1.5">1.5×</button>
+                <button type="button" class="stop-btn" data-zoom="2">2.0×</button>
+              </div>
+            </div>
+            <div class="crop-slider-col">
+              <div class="param-header">
+                <span class="param-label">Straighten</span>
+                <span class="param-value-pill" id="cropTiltVal">0°</span>
+              </div>
+              <input type="range" class="apple-slider" id="cropTiltSlider" min="-12" max="12" step="0.5" value="0" />
+              <div class="stops-row">
+                <button type="button" class="stop-btn" data-tilt="-5">−5°</button>
+                <button type="button" class="stop-btn" data-tilt="0">Level 0°</button>
+                <button type="button" class="stop-btn" data-tilt="5">+5°</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compliant Result & Download Card -->
+        <div class="passport-result-card hidden" id="passportResultCard">
+          <div class="passport-result-grid">
+            <div class="passport-result-preview">
+              <img id="passportResultImg" alt="Compliant passport photo preview" />
+            </div>
+            <div class="passport-result-details">
+              <div class="passport-result-badge">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>
+                <span>Portal Compliant &amp; Ready</span>
+              </div>
+              <h3 class="passport-result-title" id="passportResultTitle">Indian Passport</h3>
+              <div class="compliance-checklist" id="passportComplianceList"></div>
+              <div class="passport-download-row">
+                <button class="btn btn-primary" id="passportDownloadBtn" type="button">Download Portal Photo</button>
+                <button class="btn btn-ghost hidden" id="passportSheetDownloadBtn" type="button">Download 4×6" Sheet</button>
+              </div>
+              <div class="passport-dl-progress hidden" id="passportDlProgress">
+                <div class="passport-dl-top">
+                  <span class="progress-status-text" id="passportDlStatus">Downloading…</span>
+                  <div class="passport-dl-actions">
+                    <span class="progress-detail" id="passportDlDetail"></span>
+                    <button class="pill-action pill-action-orange hidden" id="passportDlPauseBtn" type="button">Pause</button>
+                    <button class="pill-action pill-action-blue hidden" id="passportDlResumeBtn" type="button">Resume</button>
+                  </div>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="passportDlFill"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Sticky Zero-Typing Country & Spec Inspector -->
+      <aside class="inspector-column">
+        <div class="inspector-card">
+          <!-- Country Grid -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label">Select Country</span>
+              <span class="format-tagline-pill" id="passportSelectedCountryPill">🇮🇳 India</span>
+            </div>
+            <div class="country-grid" id="passportCountryGrid"></div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Document / Visa Type -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label">Document / Visa Type</span>
+            </div>
+            <div class="doc-type-pills" id="passportDocTypePills"></div>
+
+            <!-- Official Spec Summary Tiles -->
+            <div class="spec-summary-grid" id="passportSpecSummary"></div>
+            <p class="format-description" id="passportBgNote"></p>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Zero-Typing Studio Options -->
+          <div class="inspector-section">
+            <div class="section-label-row">
+              <span class="section-label">Studio Options</span>
+            </div>
+            <div class="params-stack">
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="param-label">Biometric Face Guide</span>
+                  <span class="param-sub">Show eye-line &amp; head proportion overlay</span>
+                </div>
+                <span class="ios-switch">
+                  <input type="checkbox" id="passportGuideToggle" checked />
+                  <span class="ios-switch-track"></span>
+                </span>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="param-label">Auto Studio Lighting</span>
+                  <span class="param-sub">Subtle exposure balance &amp; portrait clarity</span>
+                </div>
+                <span class="ios-switch">
+                  <input type="checkbox" id="passportEnhanceToggle" />
+                  <span class="ios-switch-track"></span>
+                </span>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="param-label">4×6" Printable Sheet</span>
+                  <span class="param-sub">Also create multi-copy 300 DPI print layout</span>
+                </div>
+                <span class="ios-switch">
+                  <input type="checkbox" id="passportPrintSheetToggle" checked />
+                  <span class="ios-switch-track"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Primary CTA Footer -->
+          <div class="inspector-footer">
+            <button class="btn btn-primary btn-convert-all" id="passportGenerateBtn" type="button" disabled>
+              <span id="passportGenerateLabel">Add a Photo to Begin</span>
+            </button>
+            <div class="inspector-recipe" id="passportRecipe">630 × 810 px · 35 × 45 mm · ≤ 1000 KB · 300 DPI</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Before / After Interactive Comparison Modal -->
+  <div class="modal-backdrop hidden" id="compareModal" role="dialog" aria-modal="true" aria-labelledby="compareTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="compareTitle">Compare Quality</h3>
+          <p class="modal-subtitle" id="compareSubtitle"></p>
+        </div>
+        <button class="icon-circle-btn" id="closeCompareBtn" type="button" aria-label="Close comparison">
+          <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M5 5l10 10M15 5L5 15"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="compare-stage" id="compareStage">
+        <div class="compare-checkerboard">
+          <img class="compare-img compare-after" id="compareAfterImg" alt="Converted image" draggable="false" />
+          <div class="compare-before-clip" id="compareBeforeClip">
+            <img class="compare-img compare-before" id="compareBeforeImg" alt="Original image" draggable="false" />
+          </div>
+          <div class="compare-divider" id="compareDivider">
+            <div class="compare-handle" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7.5 6L3.5 10l4 4M12.5 6l4 4-4 4"/>
+              </svg>
+            </div>
+          </div>
+          <span class="compare-label compare-label-left" id="compareBeforeLabel">Original</span>
+          <span class="compare-label compare-label-right" id="compareAfterLabel">Converted</span>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="compare-stats" id="compareStats"></div>
+        <a class="btn btn-primary" id="compareDownloadLink" download>Download Converted</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Floating Toast -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

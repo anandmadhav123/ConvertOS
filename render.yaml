@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: convertos
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: STORAGE_BACKEND
+        value: local
+      - key: RETENTION_SECONDS
+        value: "3600"
+      - key: TRUSTED_PROXIES
+        value: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,127.0.0.1"
+      - key: MAX_IMAGE_PIXELS
+        value: "120000000"
+      - key: CONVERTOS_SECRET
+        generateValue: true

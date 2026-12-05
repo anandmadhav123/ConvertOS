@@ -1,0 +1,9 @@
+.venv/
+.convertos-data/
+.idea/
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+.git/
+tests/
