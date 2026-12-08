@@ -4,6 +4,8 @@
  * server status reconciliation, and optional localhost pacing for testing pause/resume.
  */
 
+import { trackEvent } from './tracker.js';
+
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB max per image
 
 export function formatBytes(bytes) {
@@ -71,6 +73,7 @@ export class ResumableUploadManager {
         item.abortController.abort();
         item.abortController = null;
       }
+      trackEvent('upload_pause', { section: 'portal', operation: 'pause_upload' });
       this.onChange(item);
     }
   }
@@ -81,6 +84,7 @@ export class ResumableUploadManager {
       item.paused = false;
       item.error = null;
       item.status = 'queued';
+      trackEvent('upload_resume', { section: 'portal', operation: 'resume_upload' });
       this.onChange(item);
       this.pump();
     }

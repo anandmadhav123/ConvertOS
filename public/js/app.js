@@ -6,6 +6,7 @@ import { ResumableDownloadManager } from './downloader.js';
 import { InspectorController } from './inspector.js';
 import { PassportStudioController } from './passport.js';
 import { StudioEditorController } from './studio.js';
+import { trackEvent } from './tracker.js';
 import { MAX_UPLOAD_BYTES, ResumableUploadManager, formatBytes } from './uploader.js';
 
 const SAMPLE_VARIANTS = ['aurora', 'sunset', 'studio'];
@@ -119,6 +120,11 @@ const downloader = new ResumableDownloadManager({
     }
   },
   onComplete: (task) => {
+    trackEvent('download_complete', {
+      section: state.mode,
+      operation: task.key,
+      format: task.filename.split('.').pop() || '',
+    });
     showToast(`Downloaded ${task.filename}`);
   },
 });
@@ -231,6 +237,7 @@ async function loadStudioSample() {
     const filename = res.headers.get('X-Sample-Filename') || `${variant}-sample.png`;
     const file = new File([blob], filename, { type: 'image/png' });
     addFiles([file]);
+    trackEvent('sample_load', { section: 'converter', operation: variant, format: 'png' });
     showToast(`Added ${filename} (${formatBytes(file.size)})`);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Failed to load sample.');
@@ -249,6 +256,7 @@ async function loadPortraitSample() {
     const filename = res.headers.get('X-Sample-Filename') || 'Studio-Portrait-Sample.png';
     const file = new File([blob], filename, { type: 'image/png' });
     addFiles([file]);
+    trackEvent('sample_load', { section: 'passport', operation: 'portrait_sample', format: 'png' });
     showToast(`Added ${filename} (${formatBytes(file.size)})`);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Failed to load portrait sample.');
@@ -292,6 +300,8 @@ function setMode(mode) {
     els.heroSubtitle.textContent =
       'Drop your photos, tap a format, target KB size, or batch compose — with resumable upload & download.';
   }
+
+  trackEvent('section_view', { section: state.mode, operation: `tab:${state.mode}` });
 }
 
 async function runBatchCompose(mode, options = {}) {
@@ -1035,6 +1045,7 @@ async function bootstrap() {
     });
 
     updateGlobalUI();
+    trackEvent('section_view', { section: 'converter', operation: 'initial_view' });
   } catch (err) {
     console.error('Bootstrap error:', err);
     showToast('Could not connect to ConvertOS backend.');

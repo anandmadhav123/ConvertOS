@@ -5,6 +5,7 @@
  * Smart Backdrop Removal, Draw-to-Blur/Pixelate Privacy Boxes, Watermarks,
  * Dominant Color Palette Extractor & EXIF Inspector.
  */
+import { trackEvent } from './tracker.js';
 import { formatBytes } from './uploader.js';
 
 const ASPECT_PRESETS = [
@@ -204,6 +205,10 @@ export class StudioEditorController {
         if (this.activeTab === 'info') {
           this._fetchInspectForActive();
         }
+        trackEvent('section_view', {
+          section: `studio:${this.activeTab}`,
+          operation: `studio_tab:${this.activeTab}`,
+        });
         this.renderPanel();
       });
     });

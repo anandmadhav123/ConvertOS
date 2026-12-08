@@ -1,6 +1,7 @@
 /**
  * Interactive Before / After Split-Slider Comparison Modal
  */
+import { trackEvent } from './tracker.js';
 import { formatBytes } from './uploader.js';
 
 export class CompareModal {
@@ -103,6 +104,11 @@ export class CompareModal {
 
     this.setSplit(50);
     this.backdrop.classList.remove('hidden');
+    trackEvent('compare_open', {
+      section: 'compare_modal',
+      operation: `${orig.format}->${out.format}`,
+      format: out.format,
+    });
   }
 
   close() {

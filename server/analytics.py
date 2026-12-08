@@ -1,0 +1,541 @@
+"""Privacy-First User, Section & Operation Analytics Engine for ConvertOS.
+
+Tracks without PII (no raw IPs, no filenames, no image contents):
+  - Unique Visitors (DAU / WAU / MAU / Active 15m) via HMAC-hashed session IDs
+  - Portal & Section Views (converter, studio, studio tabs, passport, compare_modal)
+  - Operations & Outcomes (upload, convert by format/KB, passport by country/spec,
+    studio tools, batch compose, download start/pause/resume/complete, batch zip)
+
+Stores durably in SQLite (WAL) alongside state_store, and optionally mirrors events
+non-blockingly to PostHog Cloud (POSTHOG_API_KEY) using stdlib urllib (zero deps).
+"""
+
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import queue
+import sqlite3
+import threading
+import time
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+ALLOWED_EVENT_TYPES = frozenset(
+    {
+        "portal_visit",
+        "section_view",
+        "upload_start",
+        "upload_pause",
+        "upload_resume",
+        "upload_complete",
+        "upload_error",
+        "convert",
+        "passport_process",
+        "studio_process",
+        "batch_compose",
+        "batch_zip",
+        "download_start",
+        "download_pause",
+        "download_resume",
+        "download_complete",
+        "compare_open",
+        "sample_load",
+    }
+)
+
+ALLOWED_SECTIONS = frozenset(
+    {
+        "converter",
+        "studio",
+        "studio:crop",
+        "studio:style",
+        "studio:privacy",
+        "studio:info",
+        "passport",
+        "compare_modal",
+        "portal",
+    }
+)
+
+
+def _clean_str(val: Any, max_len: int = 64) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return s[:max_len]
+
+
+class PostHogForwarder:
+    """Optional zero-dependency non-blocking PostHog Cloud event forwarder."""
+
+    def __init__(self, api_key: str, host: str = "https://us.i.posthog.com") -> None:
+        self.api_key = api_key.strip()
+        self.host = host.rstrip("/")
+        self._q: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=2000)
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        if self.api_key:
+            self._thread = threading.Thread(target=self._worker, name="ConvertOS-PostHog", daemon=True)
+            self._thread.start()
+
+    def enqueue(self, visitor_id: str, event_name: str, props: Dict[str, Any]) -> None:
+        if not self.api_key:
+            return
+        try:
+            self._q.put_nowait(
+                {
+                    "api_key": self.api_key,
+                    "event": f"convertos_{event_name}",
+                    "distinct_id": visitor_id,
+                    "properties": props,
+                }
+            )
+        except queue.Full:
+            pass
+
+    def _worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                item = self._q.get(timeout=2.0)
+            except queue.Empty:
+                continue
+            try:
+                req = urllib.request.Request(
+                    f"{self.host}/capture/",
+                    data=json.dumps(item).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "User-Agent": "ConvertOS-Analytics/1.0"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5):
+                    pass
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+class AnalyticsStore:
+    """Thread-safe SQLite analytics repository sharing ConvertOS's database connection/lock."""
+
+    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock, hash_secret: bytes) -> None:
+        self.conn = conn
+        self.lock = lock
+        self._secret = hash_secret
+        self._init_schema()
+        self.posthog = PostHogForwarder(
+            api_key=os.environ.get("POSTHOG_API_KEY", ""),
+            host=os.environ.get("POSTHOG_HOST", "https://us.i.posthog.com"),
+        )
+
+    def _init_schema(self) -> None:
+        with self.lock:
+            cur = self.conn.cursor()
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS analytics_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    visitor_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    section TEXT NOT NULL DEFAULT 'portal',
+                    operation TEXT NOT NULL DEFAULT '',
+                    target_format TEXT NOT NULL DEFAULT '',
+                    country_code TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    meta_json TEXT NOT NULL DEFAULT '{}',
+                    day_utc TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_created ON analytics_events(created_at);")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_day ON analytics_events(day_utc);")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_visitor ON analytics_events(visitor_id);")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_event ON analytics_events(event_type);")
+            self.conn.commit()
+
+    def hash_visitor(self, sid: Optional[str], fallback_ip: str = "unknown") -> str:
+        raw = sid if sid else f"ip:{fallback_ip}"
+        return hmac.new(self._secret, raw.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+    def record_event(
+        self,
+        visitor_id: str,
+        event_type: str,
+        section: str = "portal",
+        operation: str = "",
+        target_format: str = "",
+        country_code: str = "",
+        status: str = "ok",
+        duration_ms: int = 0,
+        meta: Optional[Dict[str, Any]] = None,
+        now: Optional[float] = None,
+    ) -> bool:
+        ev = _clean_str(event_type, 40)
+        if ev not in ALLOWED_EVENT_TYPES:
+            return False
+
+        sec = _clean_str(section, 40) or "portal"
+        if sec not in ALLOWED_SECTIONS:
+            sec = "portal"
+
+        op = _clean_str(operation, 64)
+        fmt = _clean_str(target_format, 24).lower()
+        cc = _clean_str(country_code, 16).upper()
+        st = "error" if status == "error" else "ok"
+        dur = max(0, min(600_000, int(duration_ms or 0)))
+
+        safe_meta: Dict[str, Any] = {}
+        if isinstance(meta, dict):
+            for k, v in list(meta.items())[:12]:
+                ks = _clean_str(k, 32)
+                if ks and isinstance(v, (str, int, float, bool)):
+                    safe_meta[ks] = _clean_str(v, 80) if isinstance(v, str) else v
+
+        ts = now if now is not None else time.time()
+        day_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        meta_str = json.dumps(safe_meta, separators=(",", ":"))
+
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO analytics_events (
+                    visitor_id, event_type, section, operation,
+                    target_format, country_code, status, duration_ms,
+                    meta_json, day_utc, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (visitor_id, ev, sec, op, fmt, cc, st, dur, meta_str, day_utc, ts),
+            )
+            self.conn.commit()
+
+        self.posthog.enqueue(
+            visitor_id,
+            ev,
+            {
+                "section": sec,
+                "operation": op,
+                "target_format": fmt,
+                "country_code": cc,
+                "status": st,
+                "duration_ms": dur,
+                **safe_meta,
+            },
+        )
+        return True
+
+    def get_summary(self, days: int = 30, now: Optional[float] = None) -> Dict[str, Any]:
+        days = max(1, min(365, int(days)))
+        ts = now if now is not None else time.time()
+        since_ts = ts - days * 86400
+        today_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        week_since = ts - 7 * 86400
+        active_since = ts - 15 * 60
+
+        with self.lock:
+            cur = self.conn.cursor()
+
+            # Core User & Visit Counts
+            unique_users_window = cur.execute(
+                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+                (since_ts,),
+            ).fetchone()[0]
+            unique_users_all = cur.execute(
+                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events"
+            ).fetchone()[0]
+            dau_today = cur.execute(
+                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE day_utc = ?",
+                (today_utc,),
+            ).fetchone()[0]
+            wau_7d = cur.execute(
+                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+                (week_since,),
+            ).fetchone()[0]
+            active_now_15m = cur.execute(
+                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+                (active_since,),
+            ).fetchone()[0]
+            total_visits = cur.execute(
+                "SELECT COUNT(*) FROM analytics_events WHERE event_type = 'portal_visit' AND created_at >= ?",
+                (since_ts,),
+            ).fetchone()[0]
+            total_events = cur.execute(
+                "SELECT COUNT(*) FROM analytics_events WHERE created_at >= ?",
+                (since_ts,),
+            ).fetchone()[0]
+
+            # Returning users (active on >1 distinct UTC days)
+            returning_users = cur.execute(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT visitor_id FROM analytics_events
+                    WHERE created_at >= ?
+                    GROUP BY visitor_id
+                    HAVING COUNT(DISTINCT day_utc) > 1
+                )
+                """,
+                (since_ts,),
+            ).fetchone()[0]
+
+            # Operations Breakdown (count + distinct users + avg latency)
+            op_rows = cur.execute(
+                """
+                SELECT event_type,
+                       COUNT(*) AS total_count,
+                       COUNT(DISTINCT visitor_id) AS unique_users,
+                       SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count,
+                       ROUND(AVG(CASE WHEN duration_ms > 0 THEN duration_ms END), 1) AS avg_ms
+                FROM analytics_events
+                WHERE created_at >= ?
+                  AND event_type NOT IN ('portal_visit', 'section_view')
+                GROUP BY event_type
+                ORDER BY total_count DESC
+                """,
+                (since_ts,),
+            ).fetchall()
+
+            operations = [
+                {
+                    "eventType": r["event_type"],
+                    "count": int(r["total_count"]),
+                    "uniqueUsers": int(r["unique_users"]),
+                    "errors": int(r["error_count"] or 0),
+                    "avgMs": float(r["avg_ms"] or 0.0),
+                }
+                for r in op_rows
+            ]
+
+            # Detailed Named Operations (e.g., png->webp, us-passport-visa, studio:vivid, merge-pdf)
+            named_op_rows = cur.execute(
+                """
+                SELECT operation, event_type,
+                       COUNT(*) AS total_count,
+                       COUNT(DISTINCT visitor_id) AS unique_users
+                FROM analytics_events
+                WHERE created_at >= ? AND operation != ''
+                GROUP BY operation, event_type
+                ORDER BY total_count DESC
+                LIMIT 25
+                """,
+                (since_ts,),
+            ).fetchall()
+            top_operations = [
+                {
+                    "operation": r["operation"],
+                    "eventType": r["event_type"],
+                    "count": int(r["total_count"]),
+                    "uniqueUsers": int(r["unique_users"]),
+                }
+                for r in named_op_rows
+            ]
+
+            # Section Access Breakdown
+            sec_rows = cur.execute(
+                """
+                SELECT section,
+                       COUNT(*) AS views,
+                       COUNT(DISTINCT visitor_id) AS unique_users
+                FROM analytics_events
+                WHERE created_at >= ? AND event_type = 'section_view'
+                GROUP BY section
+                ORDER BY unique_users DESC, views DESC
+                """,
+                (since_ts,),
+            ).fetchall()
+            sections = [
+                {
+                    "section": r["section"],
+                    "views": int(r["views"]),
+                    "uniqueUsers": int(r["unique_users"]),
+                }
+                for r in sec_rows
+            ]
+
+            # Output Format Popularity
+            fmt_rows = cur.execute(
+                """
+                SELECT target_format,
+                       COUNT(*) AS total_count,
+                       COUNT(DISTINCT visitor_id) AS unique_users
+                FROM analytics_events
+                WHERE created_at >= ? AND target_format != ''
+                GROUP BY target_format
+                ORDER BY total_count DESC
+                """,
+                (since_ts,),
+            ).fetchall()
+            formats = [
+                {
+                    "format": r["target_format"],
+                    "count": int(r["total_count"]),
+                    "uniqueUsers": int(r["unique_users"]),
+                }
+                for r in fmt_rows
+            ]
+
+            # Passport & Visa Country Breakdown
+            country_rows = cur.execute(
+                """
+                SELECT country_code,
+                       COUNT(*) AS total_count,
+                       COUNT(DISTINCT visitor_id) AS unique_users
+                FROM analytics_events
+                WHERE created_at >= ? AND country_code != ''
+                GROUP BY country_code
+                ORDER BY total_count DESC
+                """,
+                (since_ts,),
+            ).fetchall()
+            passport_countries = [
+                {
+                    "country": r["country_code"],
+                    "count": int(r["total_count"]),
+                    "uniqueUsers": int(r["unique_users"]),
+                }
+                for r in country_rows
+            ]
+
+            # Conversion Funnel (distinct users per stage)
+            funnel_stages = [
+                ("Visited Portal", "event_type = 'portal_visit'"),
+                ("Uploaded Image", "event_type IN ('upload_start', 'upload_complete')"),
+                ("Upload Completed", "event_type = 'upload_complete'"),
+                ("Ran Processing", "event_type IN ('convert', 'passport_process', 'studio_process', 'batch_compose')"),
+                ("Downloaded Output", "event_type IN ('download_start', 'download_complete', 'batch_zip')"),
+            ]
+            funnel = []
+            for label, cond in funnel_stages:
+                u_cnt = cur.execute(
+                    f"SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ? AND {cond}",
+                    (since_ts,),
+                ).fetchone()[0]
+                funnel.append({"stage": label, "uniqueUsers": int(u_cnt)})
+
+            # Daily Trend (DAU + total operations per day)
+            day_rows = cur.execute(
+                """
+                SELECT day_utc,
+                       COUNT(DISTINCT visitor_id) AS dau,
+                       SUM(CASE WHEN event_type = 'portal_visit' THEN 1 ELSE 0 END) AS visits,
+                       SUM(CASE WHEN event_type IN ('convert', 'passport_process', 'studio_process', 'batch_compose') THEN 1 ELSE 0 END) AS jobs,
+                       SUM(CASE WHEN event_type IN ('download_complete', 'download_start', 'batch_zip') THEN 1 ELSE 0 END) AS downloads
+                FROM analytics_events
+                WHERE created_at >= ?
+                GROUP BY day_utc
+                ORDER BY day_utc ASC
+                """,
+                (since_ts,),
+            ).fetchall()
+            daily_trend = [
+                {
+                    "date": r["day_utc"],
+                    "uniqueUsers": int(r["dau"]),
+                    "visits": int(r["visits"] or 0),
+                    "operations": int(r["jobs"] or 0),
+                    "downloads": int(r["downloads"] or 0),
+                }
+                for r in day_rows
+            ]
+
+            # Recent anonymized activity stream (last 20 events)
+            recent_rows = cur.execute(
+                """
+                SELECT visitor_id, event_type, section, operation, target_format, country_code, status, duration_ms, created_at
+                FROM analytics_events
+                ORDER BY id DESC
+                LIMIT 20
+                """
+            ).fetchall()
+            recent_events = [
+                {
+                    "visitor": r["visitor_id"][:8],
+                    "eventType": r["event_type"],
+                    "section": r["section"],
+                    "operation": r["operation"],
+                    "format": r["target_format"],
+                    "country": r["country_code"],
+                    "status": r["status"],
+                    "durationMs": int(r["duration_ms"]),
+                    "timestamp": float(r["created_at"]),
+                }
+                for r in recent_rows
+            ]
+
+        return {
+            "windowDays": days,
+            "posthogEnabled": bool(self.posthog.api_key),
+            "users": {
+                "uniqueWindow": int(unique_users_window),
+                "uniqueAllTime": int(unique_users_all),
+                "dauToday": int(dau_today),
+                "wau7d": int(wau_7d),
+                "activeNow15m": int(active_now_15m),
+                "returningUsers": int(returning_users),
+                "newUsers": max(0, int(unique_users_window) - int(returning_users)),
+                "totalVisits": int(total_visits),
+                "totalEvents": int(total_events),
+            },
+            "funnel": funnel,
+            "sections": sections,
+            "operations": operations,
+            "topOperations": top_operations,
+            "formats": formats,
+            "passportCountries": passport_countries,
+            "dailyTrend": daily_trend,
+            "recentEvents": recent_events,
+        }
+
+    def export_csv(self, days: int = 30) -> str:
+        since_ts = time.time() - max(1, min(365, int(days))) * 86400
+        with self.lock:
+            rows = self.conn.execute(
+                """
+                SELECT id, visitor_id, event_type, section, operation, target_format,
+                       country_code, status, duration_ms, day_utc, created_at
+                FROM analytics_events
+                WHERE created_at >= ?
+                ORDER BY id DESC
+                """,
+                (since_ts,),
+            ).fetchall()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "visitor_hash",
+                "event_type",
+                "section",
+                "operation",
+                "target_format",
+                "country_code",
+                "status",
+                "duration_ms",
+                "day_utc",
+                "created_at_iso",
+            ]
+        )
+        for r in rows:
+            iso = datetime.fromtimestamp(r["created_at"], tz=timezone.utc).isoformat()
+            writer.writerow(
+                [
+                    r["id"],
+                    r["visitor_id"],
+                    r["event_type"],
+                    r["section"],
+                    r["operation"],
+                    r["target_format"],
+                    r["country_code"],
+                    r["status"],
+                    r["duration_ms"],
+                    r["day_utc"],
+                    iso,
+                ]
+            )
+        return buf.getvalue()

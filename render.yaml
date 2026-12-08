@@ -17,3 +17,5 @@ services:
         value: "120000000"
       - key: CONVERTOS_SECRET
         generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true

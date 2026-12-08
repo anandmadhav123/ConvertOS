@@ -1,3 +1,5 @@
+import { trackEvent } from './tracker.js';
+
 /**
  * ConvertOS Resumable Chunked Download Manager
  * Uses HTTP Byte-Range requests (Range: bytes=start-end -> 206 Partial Content)
@@ -89,6 +91,7 @@ export class ResumableDownloadManager {
       task.abortController.abort();
       task.abortController = null;
     }
+    trackEvent('download_pause', { section: 'portal', operation: 'pause_download' });
     this.onChange(task);
   }
 
@@ -99,6 +102,7 @@ export class ResumableDownloadManager {
     task.paused = false;
     task.error = null;
     task.status = 'downloading';
+    trackEvent('download_resume', { section: 'portal', operation: 'resume_download' });
     this.onChange(task);
     this._run(task);
   }

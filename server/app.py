@@ -64,6 +64,7 @@ from security import (
     validate_image_magic_bytes,
 )
 from maintenance import Maintenance, WorkArea
+from analytics import AnalyticsStore
 from state_store import DEFAULT_RETENTION_SECONDS, StateStore
 from storage_adapter import StorageBackend, create_storage_backend
 from studio_engine import inspect_image_details, process_batch_compose, process_studio_edit
@@ -126,15 +127,17 @@ sessions: SessionManager
 rate_limiter: RateLimiter
 work_area: WorkArea
 maintenance: Maintenance
+analytics: AnalyticsStore
 
 
 def init_runtime() -> None:
-    global storage, state, sessions, rate_limiter, work_area, maintenance, WORK_TMP_DIR
+    global storage, state, sessions, rate_limiter, work_area, maintenance, analytics, WORK_TMP_DIR
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     storage = create_storage_backend(DATA_ROOT)
     state = StateStore(DATA_ROOT / "convertos.db", retention_seconds=DEFAULT_RETENTION_SECONDS)
     sessions = SessionManager(DATA_ROOT / ".secret")
     rate_limiter = RateLimiter()
+    analytics = AnalyticsStore(state.conn, state.lock, sessions._secret)
     # Per-process scratch dir held under an flock: crashed processes' temp files are detectable & reclaimable
     work_area = WorkArea(DATA_ROOT / "work")
     WORK_TMP_DIR = work_area.dir
@@ -482,6 +485,53 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
         )
         return False
 
+    def _require_metrics_auth(self) -> bool:
+        if not METRICS_TOKEN:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+            return False
+        auth = self.headers.get("Authorization", "")
+        supplied = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), METRICS_TOKEN.encode("utf-8")):
+            state.stats["authRejections"] += 1
+            self._send_json(
+                HTTPStatus.UNAUTHORIZED,
+                {"error": "Metrics require a valid bearer token."},
+                extra_headers={"WWW-Authenticate": 'Bearer realm="convertos-metrics"'},
+            )
+            return False
+        return True
+
+    def _track(
+        self,
+        event_type: str,
+        section: str = "portal",
+        operation: str = "",
+        target_format: str = "",
+        country_code: str = "",
+        status: str = "ok",
+        duration_ms: int = 0,
+        meta: Optional[Dict[str, Any]] = None,
+        sid: Optional[str] = None,
+    ) -> None:
+        try:
+            caller_sid = sid
+            if caller_sid is None:
+                caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+            vid = analytics.hash_visitor(caller_sid, self._client_ip())
+            analytics.record_event(
+                visitor_id=vid,
+                event_type=event_type,
+                section=section,
+                operation=operation,
+                target_format=target_format,
+                country_code=country_code,
+                status=status,
+                duration_ms=duration_ms,
+                meta=meta,
+            )
+        except Exception:
+            pass
+
     def do_OPTIONS(self) -> None:
         self.send_response(HTTPStatus.NO_CONTENT)
         self._write_security_headers()
@@ -547,27 +597,41 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/metrics":
-            # Operational metrics are for operators only: disabled unless METRICS_TOKEN is configured, and then
-            # require "Authorization: Bearer <METRICS_TOKEN>".
-            if not METRICS_TOKEN:
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
-                return
-            auth = self.headers.get("Authorization", "")
-            supplied = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
-            if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), METRICS_TOKEN.encode("utf-8")):
-                state.stats["authRejections"] += 1
-                self._send_json(
-                    HTTPStatus.UNAUTHORIZED,
-                    {"error": "Metrics require a valid bearer token."},
-                    extra_headers={"WWW-Authenticate": 'Bearer realm="convertos-metrics"'},
-                )
+            if not self._require_metrics_auth():
                 return
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "storageBackend": storage.name,
                     **state.get_metrics(),
+                    "analytics": analytics.get_summary(days=30)["users"],
                 },
+            )
+            return
+
+        if path == "/api/analytics/summary":
+            if not self._require_metrics_auth():
+                return
+            try:
+                days = int((query.get("days") or ["30"])[0])
+            except ValueError:
+                days = 30
+            self._send_json(HTTPStatus.OK, analytics.get_summary(days=days))
+            return
+
+        if path == "/api/analytics/export.csv":
+            if not self._require_metrics_auth():
+                return
+            try:
+                days = int((query.get("days") or ["30"])[0])
+            except ValueError:
+                days = 30
+            csv_text = analytics.export_csv(days=days)
+            self._send_bytes(
+                HTTPStatus.OK,
+                csv_text.encode("utf-8"),
+                content_type="text/csv; charset=utf-8",
+                download_name=f"convertos-analytics-{days}d.csv",
             )
             return
 
@@ -706,6 +770,15 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 return
             if not self._check_ownership(rec["ownerSid"], caller_sid):
                 return
+            rng = self.headers.get("Range", "")
+            if not rng or rng.startswith("bytes=0-"):
+                self._track(
+                    "download_start",
+                    section="portal",
+                    operation=f"download:{rec['format']}",
+                    target_format=rec["format"],
+                    sid=caller_sid,
+                )
             self._send_stored_object(
                 rec["storageKey"],
                 content_type=rec["mimeType"],
@@ -714,12 +787,19 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/analytics":
+            self._send_static_file(PUBLIC_DIR / "analytics.html", content_type="text/html; charset=utf-8")
+            return
+
         # Serve static frontend files from public/ (issue signed session cookie on index load)
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         target = (PUBLIC_DIR / rel).resolve()
         set_cookie = None
+        issued_sid = caller_sid
         if rel == "index.html":
-            _, set_cookie = self._resolve_caller_session(issue_if_missing=True)
+            if not issued_sid:
+                issued_sid, _tok, set_cookie = self._issue_session()
+            self._track("portal_visit", section="converter", operation="page_load", sid=issued_sid)
 
         if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
             if not path.startswith("/api/"):
@@ -749,6 +829,37 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             return
 
         caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
+
+        # 0. Client UI telemetry event (non-PII: section views, pause/resume, compare, sample)
+        if path == "/api/analytics/event":
+            body = self._read_json()
+            ev = str(body.get("eventType", ""))
+            # Only UI-originated events are accepted from clients; processing events are tracked server-side
+            client_allowed = {
+                "portal_visit",
+                "section_view",
+                "upload_pause",
+                "upload_resume",
+                "download_pause",
+                "download_resume",
+                "download_complete",
+                "compare_open",
+                "sample_load",
+            }
+            if ev not in client_allowed:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Unsupported analytics event type."})
+                return
+            self._track(
+                ev,
+                section=str(body.get("section", "portal")),
+                operation=str(body.get("operation", "")),
+                target_format=str(body.get("format", "")),
+                country_code=str(body.get("country", "")),
+                meta=body.get("meta") if isinstance(body.get("meta"), dict) else None,
+                sid=caller_sid,
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
 
         # 1. Initialize resumable upload
         if path == "/api/uploads/init":
@@ -810,6 +921,13 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     file_size=file_size,
                     chunk_size=chunk_size,
                     total_chunks=total_chunks,
+                )
+                self._track(
+                    "upload_start",
+                    section="portal",
+                    operation="chunked_upload",
+                    meta={"totalChunks": total_chunks},
+                    sid=owner_sid,
                 )
 
                 payload: Dict[str, Any] = {
@@ -908,6 +1026,13 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     has_alpha=meta["hasAlpha"],
                     actual_size=actual_size,
                 )
+                self._track(
+                    "upload_complete",
+                    section="portal",
+                    operation=f"input:{meta['format']}",
+                    target_format=meta["format"],
+                    sid=session["ownerSid"],
+                )
 
                 self._send_json(
                     HTTPStatus.OK,
@@ -957,6 +1082,21 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 result = convert_image(local_src, session["originalName"], options, work_dir / "out")
                 _persist_output_record(result, upload_id=upload_id, owner_sid=session["ownerSid"])
 
+                src_fmt = (session.get("format") or "img").lower()
+                out_fmt = result["format"].lower()
+                self._track(
+                    "convert",
+                    section="converter",
+                    operation=f"{src_fmt}->{out_fmt}",
+                    target_format=out_fmt,
+                    duration_ms=int(result.get("durationMs", 0)),
+                    meta={
+                        "targetSizeKb": int((options or {}).get("targetSizeKb") or 0),
+                        "resizeMode": str((options or {}).get("resizeMode") or "original"),
+                    },
+                    sid=session["ownerSid"],
+                )
+
                 public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
                 public_result["uploadId"] = upload_id
                 self._send_json(HTTPStatus.OK, public_result)
@@ -996,6 +1136,18 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 if sheet:
                     _persist_output_record(sheet, upload_id=upload_id, owner_sid=session["ownerSid"])
 
+                country_code = str(result.get("spec", {}).get("countryName") or spec_id.split("-")[0]).upper()[:16]
+                self._track(
+                    "passport_process",
+                    section="passport",
+                    operation=spec_id,
+                    target_format="jpeg",
+                    country_code=country_code,
+                    duration_ms=int(result.get("durationMs", 0)),
+                    meta={"printSheet": bool(sheet)},
+                    sid=session["ownerSid"],
+                )
+
                 public_result = {
                     k: v for k, v in result.items() if k not in ("outputPath", "previewPath", "printSheet")
                 }
@@ -1033,6 +1185,27 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
                 result = process_studio_edit(local_src, session["originalName"], edit, work_dir / "out")
                 _persist_output_record(result, upload_id=upload_id, owner_sid=session["ownerSid"])
+
+                tools_used = []
+                if edit.get("filter") and edit.get("filter") != "none":
+                    tools_used.append(f"filter:{edit.get('filter')}")
+                if edit.get("removeBg"):
+                    tools_used.append("removeBg")
+                if edit.get("blurRegions"):
+                    tools_used.append("privacyBlur")
+                if str(edit.get("watermarkText") or "").strip():
+                    tools_used.append("watermark")
+                if int(edit.get("cornerRadius") or 0) > 0:
+                    tools_used.append("cutout")
+                op_label = "+".join(tools_used) if tools_used else "crop/tone"
+                self._track(
+                    "studio_process",
+                    section="studio",
+                    operation=op_label,
+                    target_format=result["format"],
+                    duration_ms=int(result.get("durationMs", 0)),
+                    sid=session["ownerSid"],
+                )
 
                 public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
                 public_result["uploadId"] = upload_id
@@ -1083,6 +1256,16 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 result = process_batch_compose(entries, mode, options, work_dir / "out")
                 _persist_output_record(result, upload_id=str(upload_ids[0]), owner_sid=owner_sid)
 
+                self._track(
+                    "batch_compose",
+                    section="converter",
+                    operation=mode,
+                    target_format=result["format"],
+                    duration_ms=int(result.get("durationMs", 0)),
+                    meta={"count": len(entries)},
+                    sid=owner_sid,
+                )
+
                 public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
                 self._send_json(HTTPStatus.OK, public_result)
             except ImageTooLargeError as exc:
@@ -1125,6 +1308,14 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                             name = f"{p.stem}-{count}{p.suffix}"
                         loc = storage.ensure_local(rec["storageKey"], work_dir / f"{rec['conversionId']}_{name}")
                         zf.write(loc, arcname=name)
+
+                self._track(
+                    "batch_zip",
+                    section="converter",
+                    operation=f"zip:{len(recs)}",
+                    target_format="zip",
+                    sid=caller_sid,
+                )
 
                 self._send_bytes(
                     HTTPStatus.OK,

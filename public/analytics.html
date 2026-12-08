@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConvertOS Analytics — Operator Insights</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    .an-shell { max-width: 1180px; margin: 0 auto; padding: 32px 24px 72px; position: relative; z-index: 1; }
+    .an-gate { max-width: 440px; margin: 64px auto; padding: 28px; border-radius: var(--radius-xl); background: var(--bg-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-card); backdrop-filter: saturate(180%) blur(24px); }
+    .an-gate h1 { margin: 0 0 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+    .an-gate p { margin: 0 0 18px; font-size: 13.5px; color: var(--text-secondary); line-height: 1.45; }
+    .an-gate-row { display: flex; flex-direction: column; gap: 12px; }
+    .an-err { font-size: 12.5px; color: var(--red); margin-top: 4px; }
+    .an-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 24px; }
+    .an-title-group h1 { margin: 0 0 4px; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
+    .an-title-group p { margin: 0; font-size: 13.5px; color: var(--text-secondary); }
+    .an-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .an-kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .an-kpi { padding: 16px 18px; border-radius: var(--radius-lg); background: var(--bg-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-sm); }
+    .an-kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.045em; color: var(--text-tertiary); margin-bottom: 6px; }
+    .an-kpi-val { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+    .an-kpi-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .an-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px; }
+    .an-card { border-radius: var(--radius-xl); background: var(--bg-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-card); padding: 20px; }
+    .an-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .an-card-title { margin: 0; font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; }
+    .an-card-sub { font-size: 12px; color: var(--text-secondary); }
+    .an-bars { display: flex; flex-direction: column; gap: 10px; }
+    .an-bar-row { display: flex; flex-direction: column; gap: 4px; }
+    .an-bar-top { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .an-bar-name { font-weight: 600; color: var(--text-primary); }
+    .an-bar-meta { color: var(--text-secondary); }
+    .an-bar-track { height: 7px; border-radius: var(--radius-pill); background: var(--bg-control); overflow: hidden; }
+    .an-bar-fill { height: 100%; border-radius: var(--radius-pill); background: var(--accent); transition: width 0.35s var(--ease-ios); }
+    .an-bar-fill.green { background: var(--green-bright); }
+    .an-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .an-table th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-tertiary); padding: 8px 6px; border-bottom: 1px solid var(--border-hairline); }
+    .an-table td { padding: 9px 6px; border-bottom: 1px solid var(--border-hairline); }
+    .an-table tr:last-child td { border-bottom: none; }
+    .an-trend-wrap { display: flex; align-items: flex-end; gap: 6px; height: 120px; padding-top: 12px; }
+    .an-trend-col { flex: 1; min-width: 14px; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+    .an-trend-bar { width: 100%; max-width: 28px; border-radius: 6px 6px 2px 2px; background: var(--accent); min-height: 4px; transition: height 0.3s ease; }
+    .an-trend-lbl { font-size: 10px; color: var(--text-tertiary); white-space: nowrap; }
+    .an-empty { font-size: 13px; color: var(--text-secondary); padding: 12px 0; }
+    @media (max-width: 1024px) { .an-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .an-grid-2 { grid-template-columns: 1fr; } }
+    @media (max-width: 600px) { .an-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <a href="/" class="brand" style="text-decoration: none; color: inherit;">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28" fill="none">
+              <rect width="28" height="28" rx="7.5" fill="url(#ag)"/>
+              <path d="M7.5 19.2L12.2 13.6L15.8 17.7L18.4 14.5L21 19.2H7.5Z" fill="#fff" fill-opacity="0.96"/>
+              <circle cx="10.5" cy="10.6" r="1.9" fill="#fff" fill-opacity="0.9"/>
+              <defs><linearGradient id="ag" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse"><stop stop-color="#007AFF"/><stop offset="1" stop-color="#5856D6"/></linearGradient></defs>
+            </svg>
+          </div>
+          <span class="brand-name">ConvertOS</span>
+          <span class="brand-tag">Analytics</span>
+        </a>
+      </div>
+
+      <div class="topbar-actions">
+        <a class="icon-pill-btn" href="/" style="text-decoration: none;">Back to Studio</a>
+        <button class="icon-circle-btn" id="themeToggleBtn" type="button" aria-label="Toggle Appearance">
+          <svg class="ico ico-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1"/></svg>
+          <svg class="ico ico-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 11.7A6.6 6.6 0 0 1 8.3 3.8a6.7 6.7 0 1 0 7.9 7.9Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="an-shell">
+    <!-- Token Unlock Gate -->
+    <section class="an-gate" id="authGate">
+      <h1>Operator Analytics</h1>
+      <p>Enter your <code>METRICS_TOKEN</code> to view real-time unique users, section access, operation funnels, and export reports.</p>
+      <form class="an-gate-row" id="authForm">
+        <input class="studio-text-input" id="tokenInput" type="password" placeholder="METRICS_TOKEN" autocomplete="off" required />
+        <button class="btn btn-primary" type="submit">Unlock Dashboard</button>
+        <div class="an-err hidden" id="authErr"></div>
+      </form>
+    </section>
+
+    <!-- Main Dashboard -->
+    <section class="hidden" id="dashMain">
+      <div class="an-toolbar">
+        <div class="an-title-group">
+          <h1>Portal Usage &amp; User Analytics</h1>
+          <p id="dashMeta">Privacy-safe anonymous session metrics · Zero PII stored</p>
+        </div>
+        <div class="an-controls">
+          <div class="segmented" id="daysSeg">
+            <button class="seg-btn" type="button" data-days="1">24h</button>
+            <button class="seg-btn" type="button" data-days="7">7d</button>
+            <button class="seg-btn active" type="button" data-days="30">30d</button>
+            <button class="seg-btn" type="button" data-days="90">90d</button>
+          </div>
+          <button class="pill-action pill-action-blue" id="refreshBtn" type="button">Refresh</button>
+          <button class="pill-action pill-action-green" id="exportCsvBtn" type="button">Export CSV</button>
+          <button class="text-action" id="lockBtn" type="button">Lock</button>
+        </div>
+      </div>
+
+      <div class="an-kpi-grid" id="kpiGrid"></div>
+
+      <div class="an-grid-2">
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">Daily Unique Users</h2>
+            <span class="an-card-sub" id="trendSub">Per UTC day</span>
+          </div>
+          <div id="dailyTrendChart"></div>
+        </div>
+
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">User Conversion Funnel</h2>
+            <span class="an-card-sub">Distinct users per stage</span>
+          </div>
+          <div class="an-bars" id="funnelBars"></div>
+        </div>
+      </div>
+
+      <div class="an-grid-2">
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">Sections Accessed</h2>
+            <span class="an-card-sub">Unique users &amp; total views</span>
+          </div>
+          <div class="an-bars" id="sectionsBars"></div>
+        </div>
+
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">Output Formats &amp; Passport Countries</h2>
+            <span class="an-card-sub">Operations &amp; user reach</span>
+          </div>
+          <div class="an-bars" id="formatsBars"></div>
+          <div style="height: 14px;"></div>
+          <div class="an-bars" id="countriesBars"></div>
+        </div>
+      </div>
+
+      <div class="an-grid-2">
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">Operations Breakdown</h2>
+            <span class="an-card-sub">Count · Users · Latency</span>
+          </div>
+          <div id="opsTableWrap"></div>
+        </div>
+
+        <div class="an-card">
+          <div class="an-card-head">
+            <h2 class="an-card-title">Top Specific Workflows</h2>
+            <span class="an-card-sub">Format pairs, specs &amp; studio tools</span>
+          </div>
+          <div id="topOpsTableWrap"></div>
+        </div>
+      </div>
+
+      <div class="an-card">
+        <div class="an-card-head">
+          <h2 class="an-card-title">Recent Activity Stream (Anonymized)</h2>
+          <span class="an-card-sub">Last 20 events</span>
+        </div>
+        <div id="recentTableWrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/js/analytics_dashboard.js"></script>
+</body>
+</html>
