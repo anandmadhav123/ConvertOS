@@ -103,8 +103,14 @@ function showGate() {
 function renderDashboard(s, m) {
   const u = s.users || {};
   const storageInfo = m.storageBackend || 'local-disk';
+  const dbLabel =
+    s.analyticsBackend === 'postgresql'
+      ? 'PostgreSQL (Persistent)'
+      : s.analyticsPersistent === false
+        ? 'SQLite (Ephemeral on Render Free Tier)'
+        : 'SQLite (Local)';
   const ph = s.posthogEnabled ? ' · PostHog Sync ON' : '';
-  els.dashMeta.textContent = `Window: Last ${s.windowDays}d · Storage: ${storageInfo}${ph} · Active Uploads: ${m.activeUploads ?? 0}`;
+  els.dashMeta.textContent = `Window: Last ${s.windowDays}d · Analytics DB: ${dbLabel} · File Storage: ${storageInfo}${ph} · Active Uploads: ${m.activeUploads ?? 0}`;
 
   // 1. KPI Cards
   els.kpiGrid.innerHTML = '';

@@ -581,6 +581,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     "engine": "Pillow + macOS CoreGraphics" if HAS_SIPS else "Pillow",
                     "storageBackend": storage.name,
                     "persistence": "sqlite-wal",
+                    "analyticsPersistence": analytics.backend,
                     "retentionMinutes": max(1, state.retention_seconds // 60),
                     "sessionIsolation": True,
                     "magicByteValidation": True,
@@ -603,6 +604,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK,
                 {
                     "storageBackend": storage.name,
+                    "analyticsBackend": analytics.backend,
                     **state.get_metrics(),
                     "analytics": analytics.get_summary(days=30)["users"],
                 },

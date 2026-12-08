@@ -5,6 +5,7 @@
 # JPEG 2000 / FPX decoder memory-safety bugs among them).
 Pillow==13.0.0
 numpy==2.5.5
+psycopg[binary]>=3.2,<4
 
 # Optional, only for STORAGE_BACKEND=s3:
 #   boto3>=1.44

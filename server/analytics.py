@@ -6,8 +6,10 @@ Tracks without PII (no raw IPs, no filenames, no image contents):
   - Operations & Outcomes (upload, convert by format/KB, passport by country/spec,
     studio tools, batch compose, download start/pause/resume/complete, batch zip)
 
-Stores durably in SQLite (WAL) alongside state_store, and optionally mirrors events
-non-blockingly to PostHog Cloud (POSTHOG_API_KEY) using stdlib urllib (zero deps).
+Stores durably in PostgreSQL when ANALYTICS_DATABASE_URL (or DATABASE_URL) is
+configured so analytics survive ephemeral container restarts/sleeps on Render Free Tier,
+or falls back cleanly to SQLite (WAL) alongside state_store. Optionally mirrors events
+non-blockingly to PostHog Cloud (POSTHOG_API_KEY) using stdlib urllib.
 """
 
 import csv
@@ -23,6 +25,13 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None  # type: ignore[assignment]
+    dict_row = None  # type: ignore[assignment]
 
 ALLOWED_EVENT_TYPES = frozenset(
     {
@@ -67,6 +76,18 @@ def _clean_str(val: Any, max_len: int = 64) -> str:
         return ""
     s = str(val).strip()
     return s[:max_len]
+
+
+def _resolve_pg_dsn(explicit_dsn: Optional[str] = None) -> str:
+    """Return normalized postgresql:// DSN if configured, else empty string."""
+    raw = (
+        explicit_dsn
+        if explicit_dsn is not None
+        else (os.environ.get("ANALYTICS_DATABASE_URL") or os.environ.get("DATABASE_URL") or "")
+    ).strip()
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://") :]
+    return raw if raw.startswith("postgresql://") else ""
 
 
 class PostHogForwarder:
@@ -120,44 +141,116 @@ class PostHogForwarder:
 
 
 class AnalyticsStore:
-    """Thread-safe SQLite analytics repository sharing ConvertOS's database connection/lock."""
+    """Thread-safe analytics repository backed by PostgreSQL (persistent) or SQLite (local)."""
 
-    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock, hash_secret: bytes) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        lock: threading.RLock,
+        hash_secret: bytes,
+        dsn: Optional[str] = None,
+    ) -> None:
         self.conn = conn
-        self.lock = lock
         self._secret = hash_secret
+        self._pg_dsn = _resolve_pg_dsn(dsn)
+        self._pg_conn: Any = None
+        if self._pg_dsn:
+            if psycopg is None:
+                raise RuntimeError("PostgreSQL analytics URL is set, but psycopg[binary] is not installed.")
+            self.backend = "postgresql"
+            self.lock = threading.RLock()
+        else:
+            self.backend = "sqlite"
+            self.lock = lock
+
         self._init_schema()
         self.posthog = PostHogForwarder(
             api_key=os.environ.get("POSTHOG_API_KEY", ""),
             host=os.environ.get("POSTHOG_HOST", "https://us.i.posthog.com"),
         )
 
-    def _init_schema(self) -> None:
+    def _ensure_pg_conn(self) -> Any:
+        if self._pg_conn is not None and not getattr(self._pg_conn, "closed", False):
+            return self._pg_conn
+        assert psycopg is not None
+        self._pg_conn = psycopg.connect(
+            self._pg_dsn,
+            autocommit=True,
+            row_factory=dict_row,
+            connect_timeout=6,
+        )
+        return self._pg_conn
+
+    def _reset_pg_conn(self) -> None:
+        if self._pg_conn is not None:
+            try:
+                self._pg_conn.close()
+            except Exception:
+                pass
+            self._pg_conn = None
+
+    def _execute(self, sql: str, params: Tuple[Any, ...] = (), *, fetch: str = "none") -> Any:
+        """Run SQL uniformly on SQLite or PostgreSQL, reconnecting once if serverless Postgres drops idle TCP."""
         with self.lock:
-            cur = self.conn.cursor()
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS analytics_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    visitor_id TEXT NOT NULL,
-                    event_type TEXT NOT NULL,
-                    section TEXT NOT NULL DEFAULT 'portal',
-                    operation TEXT NOT NULL DEFAULT '',
-                    target_format TEXT NOT NULL DEFAULT '',
-                    country_code TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'ok',
-                    duration_ms INTEGER NOT NULL DEFAULT 0,
-                    meta_json TEXT NOT NULL DEFAULT '{}',
-                    day_utc TEXT NOT NULL,
-                    created_at REAL NOT NULL
-                );
-                """
-            )
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_created ON analytics_events(created_at);")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_day ON analytics_events(day_utc);")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_visitor ON analytics_events(visitor_id);")
-            cur.execute("CREATE INDEX IF NOT EXISTS idx_ae_event ON analytics_events(event_type);")
-            self.conn.commit()
+            if self.backend == "sqlite":
+                cur = self.conn.execute(sql, params)
+                if fetch == "one":
+                    return cur.fetchone()
+                if fetch == "all":
+                    return cur.fetchall()
+                self.conn.commit()
+                return None
+
+            adapted = sql.replace("?", "%s")
+            pg_errors = (psycopg.OperationalError, psycopg.InterfaceError)  # type: ignore[union-attr]
+            for attempt in range(2):
+                try:
+                    pg = self._ensure_pg_conn()
+                    with pg.cursor() as cur:
+                        cur.execute(adapted, params)
+                        if fetch == "one":
+                            return cur.fetchone()
+                        if fetch == "all":
+                            return cur.fetchall()
+                        return None
+                except pg_errors:
+                    self._reset_pg_conn()
+                    if attempt == 1:
+                        raise
+        return None
+
+    def _scalar(self, sql: str, params: Tuple[Any, ...] = ()) -> Any:
+        row = self._execute(sql, params, fetch="one")
+        return row["val"] if row is not None else 0
+
+    def _init_schema(self) -> None:
+        id_col = "BIGSERIAL PRIMARY KEY" if self.backend == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        ts_type = "DOUBLE PRECISION" if self.backend == "postgresql" else "REAL"
+        self._execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS analytics_events (
+                id {id_col},
+                visitor_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                section TEXT NOT NULL DEFAULT 'portal',
+                operation TEXT NOT NULL DEFAULT '',
+                target_format TEXT NOT NULL DEFAULT '',
+                country_code TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ok',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                meta_json TEXT NOT NULL DEFAULT '{{}}',
+                day_utc TEXT NOT NULL,
+                created_at {ts_type} NOT NULL
+            );
+            """
+        )
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_ae_created ON analytics_events(created_at);",
+            "CREATE INDEX IF NOT EXISTS idx_ae_day ON analytics_events(day_utc);",
+            "CREATE INDEX IF NOT EXISTS idx_ae_visitor ON analytics_events(visitor_id);",
+            "CREATE INDEX IF NOT EXISTS idx_ae_event ON analytics_events(event_type);",
+        ):
+            self._execute(idx_sql)
 
     def hash_visitor(self, sid: Optional[str], fallback_ip: str = "unknown") -> str:
         raw = sid if sid else f"ip:{fallback_ip}"
@@ -201,18 +294,16 @@ class AnalyticsStore:
         day_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
         meta_str = json.dumps(safe_meta, separators=(",", ":"))
 
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO analytics_events (
-                    visitor_id, event_type, section, operation,
-                    target_format, country_code, status, duration_ms,
-                    meta_json, day_utc, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (visitor_id, ev, sec, op, fmt, cc, st, dur, meta_str, day_utc, ts),
-            )
-            self.conn.commit()
+        self._execute(
+            """
+            INSERT INTO analytics_events (
+                visitor_id, event_type, section, operation,
+                target_format, country_code, status, duration_ms,
+                meta_json, day_utc, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (visitor_id, ev, sec, op, fmt, cc, st, dur, meta_str, day_utc, ts),
+        )
 
         self.posthog.enqueue(
             visitor_id,
@@ -238,58 +329,52 @@ class AnalyticsStore:
         active_since = ts - 15 * 60
 
         with self.lock:
-            cur = self.conn.cursor()
-
-            # Core User & Visit Counts
-            unique_users_window = cur.execute(
-                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+            unique_users_window = self._scalar(
+                "SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events WHERE created_at >= ?",
                 (since_ts,),
-            ).fetchone()[0]
-            unique_users_all = cur.execute(
-                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events"
-            ).fetchone()[0]
-            dau_today = cur.execute(
-                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE day_utc = ?",
+            )
+            unique_users_all = self._scalar(
+                "SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events"
+            )
+            dau_today = self._scalar(
+                "SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events WHERE day_utc = ?",
                 (today_utc,),
-            ).fetchone()[0]
-            wau_7d = cur.execute(
-                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+            )
+            wau_7d = self._scalar(
+                "SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events WHERE created_at >= ?",
                 (week_since,),
-            ).fetchone()[0]
-            active_now_15m = cur.execute(
-                "SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ?",
+            )
+            active_now_15m = self._scalar(
+                "SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events WHERE created_at >= ?",
                 (active_since,),
-            ).fetchone()[0]
-            total_visits = cur.execute(
-                "SELECT COUNT(*) FROM analytics_events WHERE event_type = 'portal_visit' AND created_at >= ?",
+            )
+            total_visits = self._scalar(
+                "SELECT COUNT(*) AS val FROM analytics_events WHERE event_type = 'portal_visit' AND created_at >= ?",
                 (since_ts,),
-            ).fetchone()[0]
-            total_events = cur.execute(
-                "SELECT COUNT(*) FROM analytics_events WHERE created_at >= ?",
+            )
+            total_events = self._scalar(
+                "SELECT COUNT(*) AS val FROM analytics_events WHERE created_at >= ?",
                 (since_ts,),
-            ).fetchone()[0]
-
-            # Returning users (active on >1 distinct UTC days)
-            returning_users = cur.execute(
+            )
+            returning_users = self._scalar(
                 """
-                SELECT COUNT(*) FROM (
+                SELECT COUNT(*) AS val FROM (
                     SELECT visitor_id FROM analytics_events
                     WHERE created_at >= ?
                     GROUP BY visitor_id
                     HAVING COUNT(DISTINCT day_utc) > 1
-                )
+                ) AS ret_sub
                 """,
                 (since_ts,),
-            ).fetchone()[0]
+            )
 
-            # Operations Breakdown (count + distinct users + avg latency)
-            op_rows = cur.execute(
+            op_rows = self._execute(
                 """
                 SELECT event_type,
                        COUNT(*) AS total_count,
                        COUNT(DISTINCT visitor_id) AS unique_users,
                        SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error_count,
-                       ROUND(AVG(CASE WHEN duration_ms > 0 THEN duration_ms END), 1) AS avg_ms
+                       AVG(CASE WHEN duration_ms > 0 THEN duration_ms END) AS avg_ms
                 FROM analytics_events
                 WHERE created_at >= ?
                   AND event_type NOT IN ('portal_visit', 'section_view')
@@ -297,21 +382,20 @@ class AnalyticsStore:
                 ORDER BY total_count DESC
                 """,
                 (since_ts,),
-            ).fetchall()
-
+                fetch="all",
+            )
             operations = [
                 {
                     "eventType": r["event_type"],
                     "count": int(r["total_count"]),
                     "uniqueUsers": int(r["unique_users"]),
                     "errors": int(r["error_count"] or 0),
-                    "avgMs": float(r["avg_ms"] or 0.0),
+                    "avgMs": round(float(r["avg_ms"] or 0.0), 1),
                 }
                 for r in op_rows
             ]
 
-            # Detailed Named Operations (e.g., png->webp, us-passport-visa, studio:vivid, merge-pdf)
-            named_op_rows = cur.execute(
+            named_op_rows = self._execute(
                 """
                 SELECT operation, event_type,
                        COUNT(*) AS total_count,
@@ -323,7 +407,8 @@ class AnalyticsStore:
                 LIMIT 25
                 """,
                 (since_ts,),
-            ).fetchall()
+                fetch="all",
+            )
             top_operations = [
                 {
                     "operation": r["operation"],
@@ -334,8 +419,7 @@ class AnalyticsStore:
                 for r in named_op_rows
             ]
 
-            # Section Access Breakdown
-            sec_rows = cur.execute(
+            sec_rows = self._execute(
                 """
                 SELECT section,
                        COUNT(*) AS views,
@@ -346,7 +430,8 @@ class AnalyticsStore:
                 ORDER BY unique_users DESC, views DESC
                 """,
                 (since_ts,),
-            ).fetchall()
+                fetch="all",
+            )
             sections = [
                 {
                     "section": r["section"],
@@ -356,8 +441,7 @@ class AnalyticsStore:
                 for r in sec_rows
             ]
 
-            # Output Format Popularity
-            fmt_rows = cur.execute(
+            fmt_rows = self._execute(
                 """
                 SELECT target_format,
                        COUNT(*) AS total_count,
@@ -368,7 +452,8 @@ class AnalyticsStore:
                 ORDER BY total_count DESC
                 """,
                 (since_ts,),
-            ).fetchall()
+                fetch="all",
+            )
             formats = [
                 {
                     "format": r["target_format"],
@@ -378,8 +463,7 @@ class AnalyticsStore:
                 for r in fmt_rows
             ]
 
-            # Passport & Visa Country Breakdown
-            country_rows = cur.execute(
+            country_rows = self._execute(
                 """
                 SELECT country_code,
                        COUNT(*) AS total_count,
@@ -390,7 +474,8 @@ class AnalyticsStore:
                 ORDER BY total_count DESC
                 """,
                 (since_ts,),
-            ).fetchall()
+                fetch="all",
+            )
             passport_countries = [
                 {
                     "country": r["country_code"],
@@ -400,7 +485,6 @@ class AnalyticsStore:
                 for r in country_rows
             ]
 
-            # Conversion Funnel (distinct users per stage)
             funnel_stages = [
                 ("Visited Portal", "event_type = 'portal_visit'"),
                 ("Uploaded Image", "event_type IN ('upload_start', 'upload_complete')"),
@@ -410,14 +494,13 @@ class AnalyticsStore:
             ]
             funnel = []
             for label, cond in funnel_stages:
-                u_cnt = cur.execute(
-                    f"SELECT COUNT(DISTINCT visitor_id) FROM analytics_events WHERE created_at >= ? AND {cond}",
+                u_cnt = self._scalar(
+                    f"SELECT COUNT(DISTINCT visitor_id) AS val FROM analytics_events WHERE created_at >= ? AND {cond}",
                     (since_ts,),
-                ).fetchone()[0]
+                )
                 funnel.append({"stage": label, "uniqueUsers": int(u_cnt)})
 
-            # Daily Trend (DAU + total operations per day)
-            day_rows = cur.execute(
+            day_rows = self._execute(
                 """
                 SELECT day_utc,
                        COUNT(DISTINCT visitor_id) AS dau,
@@ -430,7 +513,8 @@ class AnalyticsStore:
                 ORDER BY day_utc ASC
                 """,
                 (since_ts,),
-            ).fetchall()
+                fetch="all",
+            )
             daily_trend = [
                 {
                     "date": r["day_utc"],
@@ -442,15 +526,15 @@ class AnalyticsStore:
                 for r in day_rows
             ]
 
-            # Recent anonymized activity stream (last 20 events)
-            recent_rows = cur.execute(
+            recent_rows = self._execute(
                 """
                 SELECT visitor_id, event_type, section, operation, target_format, country_code, status, duration_ms, created_at
                 FROM analytics_events
                 ORDER BY id DESC
                 LIMIT 20
-                """
-            ).fetchall()
+                """,
+                fetch="all",
+            )
             recent_events = [
                 {
                     "visitor": r["visitor_id"][:8],
@@ -468,6 +552,8 @@ class AnalyticsStore:
 
         return {
             "windowDays": days,
+            "analyticsBackend": self.backend,
+            "analyticsPersistent": (self.backend == "postgresql") or (not os.environ.get("RENDER")),
             "posthogEnabled": bool(self.posthog.api_key),
             "users": {
                 "uniqueWindow": int(unique_users_window),
@@ -492,17 +578,17 @@ class AnalyticsStore:
 
     def export_csv(self, days: int = 30) -> str:
         since_ts = time.time() - max(1, min(365, int(days))) * 86400
-        with self.lock:
-            rows = self.conn.execute(
-                """
-                SELECT id, visitor_id, event_type, section, operation, target_format,
-                       country_code, status, duration_ms, day_utc, created_at
-                FROM analytics_events
-                WHERE created_at >= ?
-                ORDER BY id DESC
-                """,
-                (since_ts,),
-            ).fetchall()
+        rows = self._execute(
+            """
+            SELECT id, visitor_id, event_type, section, operation, target_format,
+                   country_code, status, duration_ms, day_utc, created_at
+            FROM analytics_events
+            WHERE created_at >= ?
+            ORDER BY id DESC
+            """,
+            (since_ts,),
+            fetch="all",
+        )
 
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -522,7 +608,7 @@ class AnalyticsStore:
             ]
         )
         for r in rows:
-            iso = datetime.fromtimestamp(r["created_at"], tz=timezone.utc).isoformat()
+            iso = datetime.fromtimestamp(float(r["created_at"]), tz=timezone.utc).isoformat()
             writer.writerow(
                 [
                     r["id"],
@@ -539,3 +625,8 @@ class AnalyticsStore:
                 ]
             )
         return buf.getvalue()
+
+    def close(self) -> None:
+        self.posthog.stop()
+        with self.lock:
+            self._reset_pg_conn()

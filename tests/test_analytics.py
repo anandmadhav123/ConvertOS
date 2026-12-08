@@ -158,6 +158,9 @@ def main() -> None:
             assert op_map["upload_complete"]["count"] == 2 and op_map["upload_complete"]["uniqueUsers"] == 2
             assert op_map["download_start"]["count"] == 1
 
+            assert summary["analyticsBackend"] == "sqlite"
+            assert summary["analyticsPersistent"] is True
+
             # Verify CSV export
             st_csv, raw_csv, _ = req(base, "GET", "/api/analytics/export.csv?days=30", headers={"Authorization": f"Bearer {token}"})
             assert st_csv == 200
@@ -167,6 +170,99 @@ def main() -> None:
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+    # 3. Verify PostgreSQL SQL adapter path (? -> %s, reconnect on OperationalError, Decimal avg_ms)
+    import decimal, sqlite3, sys, threading
+    sys.path.insert(0, str(root / "server"))
+    import analytics as an_mod
+
+    class FakeOpError(Exception):
+        pass
+
+    class FakePgCursor:
+        def __init__(self, sq_conn, fail_once_state):
+            self.sq_conn = sq_conn
+            self.fail_once = fail_once_state
+            self._rows = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params=()):
+            assert "?" not in sql, f"Unconverted '?' placeholder in Postgres SQL: {sql}"
+            if self.fail_once["drop_next"]:
+                self.fail_once["drop_next"] = False
+                raise FakeOpError("simulated idle disconnect")
+            sq_sql = (
+                sql.replace("%s", "?")
+                .replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+                .replace("DOUBLE PRECISION", "REAL")
+            )
+            cur = self.sq_conn.execute(sq_sql, params)
+            self._rows = [dict(r) for r in cur.fetchall()] if cur.description else []
+            for r in self._rows:
+                if "avg_ms" in r and r["avg_ms"] is not None:
+                    r["avg_ms"] = decimal.Decimal(str(r["avg_ms"]))
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return self._rows
+
+    class FakePgConn:
+        def __init__(self, sq_conn, fail_once_state):
+            self.sq_conn = sq_conn
+            self.fail_once = fail_once_state
+            self.closed = False
+
+        def cursor(self):
+            return FakePgCursor(self.sq_conn, self.fail_once)
+
+        def close(self):
+            self.closed = True
+
+    sq = sqlite3.connect(":memory:")
+    sq.row_factory = sqlite3.Row
+    fail_state = {"drop_next": False, "connects": 0}
+
+    class FakePsycopg:
+        OperationalError = FakeOpError
+        InterfaceError = FakeOpError
+
+        @staticmethod
+        def connect(dsn, **kwargs):
+            assert dsn.startswith("postgresql://")
+            fail_state["connects"] += 1
+            return FakePgConn(sq, fail_state)
+
+    orig_pg, orig_row = an_mod.psycopg, an_mod.dict_row
+    try:
+        an_mod.psycopg = FakePsycopg
+        an_mod.dict_row = object()
+        pg_store = an_mod.AnalyticsStore(
+            sqlite3.connect(":memory:"),
+            threading.RLock(),
+            b"test-secret",
+            dsn="postgres://user:pass@ep-demo.neon.tech/neondb?sslmode=require",
+        )
+        assert pg_store.backend == "postgresql"
+        assert pg_store.record_event("v1", "portal_visit", section="portal", operation="page_load")
+        fail_state["drop_next"] = True  # force OperationalError + automatic reconnect!
+        assert pg_store.record_event("v1", "convert", section="converter", operation="png->webp", target_format="webp", duration_ms=12)
+        pg_sum = pg_store.get_summary(days=30)
+        assert pg_sum["analyticsBackend"] == "postgresql"
+        assert pg_sum["analyticsPersistent"] is True
+        assert pg_sum["users"]["uniqueWindow"] == 1
+        assert pg_sum["operations"][0]["avgMs"] == 12.0
+        assert fail_state["connects"] >= 2
+        pg_store.close()
+        print("3. PostgreSQL Adapter & Reconnect Recovery OK")
+    finally:
+        an_mod.psycopg, an_mod.dict_row = orig_pg, orig_row
 
 
 if __name__ == "__main__":
