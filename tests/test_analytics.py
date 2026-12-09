@@ -151,6 +151,7 @@ def main() -> None:
             assert req(base, "GET", "/terms")[0] == 200
             assert req(base, "HEAD", "/google398a7b748b4093e2.html")[0] == 200
             assert req(base, "GET", "/google398a7b748b4093e2.html")[1] == b"google-site-verification: google398a7b748b4093e2.html"
+            assert req(base, "GET", "/googleddeb94b5642c857a.html")[0] == 404
             assert req(base, "GET", "/ads.txt")[0] == 404
             assert b"noindex, nofollow" in req(base, "GET", "/analytics")[1]
             st_dom, _, hdrs_dom = req(base, "GET", "/", headers={"Host": "visapassportimage.com"})

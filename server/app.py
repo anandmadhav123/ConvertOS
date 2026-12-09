@@ -127,6 +127,7 @@ mimetypes.add_type("image/avif", ".avif")
 mimetypes.add_type("image/heic", ".heic")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/xml", ".xml")
 
 def _render_seo_html(filepath: Path, canonical_path: str = "/") -> bytes:
     """Render an HTML page with route canonical link and optional Search Console / AdSense tags."""
@@ -930,21 +931,12 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             return
 
         if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
-            if not path.startswith("/api/"):
-                body = _render_seo_html(PUBLIC_DIR / "index.html", canonical_path="/")
-                self._send_bytes(
-                    HTTPStatus.OK,
-                    body,
-                    content_type="text/html; charset=utf-8",
-                    cache_control="no-cache",
-                    set_cookie=set_cookie,
-                )
-                return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
 
+        ctype = "application/xml; charset=utf-8" if target.suffix.lower() == ".xml" else None
         cc = "no-cache" if target.suffix.lower() == ".html" else "public, max-age=300"
-        self._send_static_file(target, cache_control=cc, set_cookie=set_cookie)
+        self._send_static_file(target, content_type=ctype, cache_control=cc, set_cookie=set_cookie)
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
