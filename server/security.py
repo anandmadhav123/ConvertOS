@@ -10,6 +10,7 @@ import hmac
 import http.cookies
 import ipaddress
 import os
+import re
 import secrets
 import threading
 import time
@@ -279,6 +280,12 @@ class RateLimiter:
             return True, 0
 
 
+def resolve_adsense_client_id() -> str:
+    """Return validated Google AdSense client ID (`ca-pub-...`) if configured, else empty string."""
+    raw = os.environ.get("ADSENSE_CLIENT_ID", "").strip()
+    return raw if re.fullmatch(r"ca-pub-\d{10,20}", raw) else ""
+
+
 def build_security_headers() -> Tuple[Dict[str, str], bool]:
     """Build baseline security headers.
 
@@ -292,6 +299,31 @@ def build_security_headers() -> Tuple[Dict[str, str], bool]:
 
     ancestors = " ".join(a for a in ancestors_raw.split() if a)
     frame_policy = f"'self' {ancestors}" if ancestors else "'none'"
+    adsense_id = resolve_adsense_client_id()
+
+    if adsense_id:
+        img_src = (
+            "'self' blob: data: https://pagead2.googlesyndication.com "
+            "https://*.doubleclick.net https://*.google.com https://*.gstatic.com "
+            "https://*.adtrafficquality.google"
+        )
+        script_src = (
+            "'self' https://pagead2.googlesyndication.com https://partner.googleadservices.com "
+            "https://www.googletagservices.com https://*.adtrafficquality.google"
+        )
+        connect_src = (
+            "'self' https://pagead2.googlesyndication.com https://*.doubleclick.net "
+            "https://*.google.com https://*.adtrafficquality.google"
+        )
+        frame_src = (
+            "frame-src 'self' https://googleads.g.doubleclick.net "
+            "https://tpc.googlesyndication.com https://www.google.com https://*.adtrafficquality.google; "
+        )
+    else:
+        img_src = "'self' blob: data:"
+        script_src = "'self'"
+        connect_src = "'self'"
+        frame_src = ""
 
     headers: Dict[str, str] = {
         "X-Content-Type-Options": "nosniff",
@@ -299,10 +331,11 @@ def build_security_headers() -> Tuple[Dict[str, str], bool]:
         "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         "Content-Security-Policy": (
             "default-src 'self'; "
-            "img-src 'self' blob: data:; "
+            f"img-src {img_src}; "
             "style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; "
-            "connect-src 'self'; "
+            f"script-src {script_src}; "
+            f"connect-src {connect_src}; "
+            f"{frame_src}"
             f"frame-ancestors {frame_policy}; "
             "base-uri 'self'"
         ),

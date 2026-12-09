@@ -12,6 +12,7 @@ Architecture:
 """
 
 import hmac
+import html
 import io
 import json
 import mimetypes
@@ -60,6 +61,7 @@ from security import (
     RateLimiter,
     SessionManager,
     parse_trusted_proxies,
+    resolve_adsense_client_id,
     resolve_client_ip,
     validate_image_magic_bytes,
 )
@@ -86,6 +88,12 @@ ORPHAN_GRACE_SECONDS = max(60, int(os.environ.get("ORPHAN_GRACE_SECONDS", "900")
 TRUSTED_PROXIES = parse_trusted_proxies(os.environ.get("TRUSTED_PROXIES", ""))
 # Bearer token for GET /api/metrics; the endpoint is disabled (404) when unset.
 METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
+# Optional Google AdSense & Search Console configuration (set on Render when ready)
+ADSENSE_CLIENT_ID = resolve_adsense_client_id()
+_raw_slot = os.environ.get("ADSENSE_SLOT_ID", "").strip()
+ADSENSE_SLOT_ID = _raw_slot if re.fullmatch(r"\d{6,20}", _raw_slot) else ""
+GOOGLE_SITE_VERIFICATION = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()[:128]
+PUBLIC_CANONICAL_ORIGIN = os.environ.get("PUBLIC_CANONICAL_ORIGIN", "https://visapassportimage.com").rstrip("/")
 
 # Every upload / conversion id is a server-generated UUID4. Routes accept nothing else, so values such as
 # ".", "..", "%2e%2e" or "a/b" can never reach the storage layer.
@@ -119,6 +127,47 @@ mimetypes.add_type("image/avif", ".avif")
 mimetypes.add_type("image/heic", ".heic")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
+
+def _render_seo_html(filepath: Path, canonical_path: str = "/") -> bytes:
+    """Render an HTML page with route canonical link and optional Search Console / AdSense tags."""
+    raw = filepath.read_text(encoding="utf-8")
+    canon_url = f"{PUBLIC_CANONICAL_ORIGIN}{canonical_path}"
+    raw = raw.replace(
+        f'<link rel="canonical" href="https://visapassportimage.com/" />',
+        f'<link rel="canonical" href="{html.escape(canon_url, quote=True)}" />',
+    )
+    raw = raw.replace(
+        f'<meta property="og:url" content="https://visapassportimage.com/" />',
+        f'<meta property="og:url" content="{html.escape(canon_url, quote=True)}" />',
+    )
+
+    head_parts = []
+    if GOOGLE_SITE_VERIFICATION:
+        head_parts.append(
+            f'<meta name="google-site-verification" content="{html.escape(GOOGLE_SITE_VERIFICATION, quote=True)}" />'
+        )
+    if ADSENSE_CLIENT_ID:
+        cid_esc = html.escape(ADSENSE_CLIENT_ID, quote=True)
+        head_parts.append(f'<meta name="google-adsense-account" content="{cid_esc}" />')
+        head_parts.append(
+            f'<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={cid_esc}" crossorigin="anonymous"></script>'
+        )
+    raw = raw.replace("<!--HEAD_INJECT-->", "\n  ".join(head_parts))
+
+    if ADSENSE_CLIENT_ID and ADSENSE_SLOT_ID:
+        slot_html = (
+            '<aside class="ad-slot-shell" aria-label="Advertisement">\n'
+            '    <span class="ad-slot-label">Advertisement</span>\n'
+            f'    <ins class="adsbygoogle" style="display:block" data-ad-client="{html.escape(ADSENSE_CLIENT_ID, quote=True)}" '
+            f'data-ad-slot="{html.escape(ADSENSE_SLOT_ID, quote=True)}" data-ad-format="auto" data-full-width-responsive="true"></ins>\n'
+            '    <script src="/js/adsense.js" defer></script>\n'
+            '  </aside>'
+        )
+    else:
+        slot_html = ""
+    raw = raw.replace("<!--ADSENSE_BANNER_SLOT-->", slot_html)
+    return raw.encode("utf-8")
+
 
 # Singletons initialized in init_runtime()
 storage: StorageBackend
@@ -325,6 +374,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
         download_name: Optional[str] = None,
         cache_control: str = "no-store",
         set_cookie: Optional[str] = None,
+        head_only: bool = False,
     ) -> None:
         self.send_response(status)
         self._write_security_headers(set_cookie=set_cookie)
@@ -335,7 +385,8 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             safe_disp = download_name.replace('"', "")
             self.send_header("Content-Disposition", f'attachment; filename="{safe_disp}"')
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
 
     def _send_static_file(
         self,
@@ -541,7 +592,8 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
-        m = re.fullmatch(rf"/api/outputs/({ID})/download", parsed.path)
+        path = parsed.path
+        m = re.fullmatch(rf"/api/outputs/({ID})/download", path)
         if m:
             conv_id = m.group(1)
             caller_sid, _ = self._resolve_caller_session(issue_if_missing=False)
@@ -559,6 +611,34 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 head_only=True,
             )
             return
+
+        if path == "/ads.txt":
+            if ADSENSE_CLIENT_ID:
+                pub_id = ADSENSE_CLIENT_ID.removeprefix("ca-")
+                body = f"google.com, {pub_id}, DIRECT, f08c47fec0942fa0\n".encode("utf-8")
+                self._send_bytes(HTTPStatus.OK, body, "text/plain; charset=utf-8", cache_control="public, max-age=3600", head_only=True)
+                return
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self._write_security_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        if path in ("/", "", "/passport", "/studio", "/converter", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/og-image.png"):
+            if path in ("/privacy", "/terms"):
+                html_file = PUBLIC_DIR / f"{path.lstrip('/')}.html"
+                body = _render_seo_html(html_file, canonical_path=path)
+                self._send_bytes(HTTPStatus.OK, body, "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
+            elif path in ("/robots.txt", "/sitemap.xml", "/og-image.png"):
+                fp = PUBLIC_DIR / path.lstrip("/")
+                ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+                self._send_bytes(HTTPStatus.OK, fp.read_bytes(), ctype, cache_control="public, max-age=3600", head_only=True)
+            else:
+                canon = "/" if path in ("/", "") else path
+                body = _render_seo_html(PUBLIC_DIR / "index.html", canonical_path=canon)
+                self._send_bytes(HTTPStatus.OK, body, "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
+            return
+
         self.send_response(HTTPStatus.NOT_FOUND)
         self._write_security_headers()
         self.send_header("Content-Length", "0")
@@ -793,6 +873,31 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             self._send_static_file(PUBLIC_DIR / "analytics.html", content_type="text/html; charset=utf-8")
             return
 
+        if path == "/ads.txt":
+            if ADSENSE_CLIENT_ID:
+                pub_id = ADSENSE_CLIENT_ID.removeprefix("ca-")
+                body = f"google.com, {pub_id}, DIRECT, f08c47fec0942fa0\n".encode("utf-8")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    body,
+                    content_type="text/plain; charset=utf-8",
+                    cache_control="public, max-age=3600",
+                )
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "ADSENSE_CLIENT_ID not configured."})
+            return
+
+        if path in ("/privacy", "/terms"):
+            html_file = PUBLIC_DIR / f"{path.lstrip('/')}.html"
+            body = _render_seo_html(html_file, canonical_path=path)
+            self._send_bytes(
+                HTTPStatus.OK,
+                body,
+                content_type="text/html; charset=utf-8",
+                cache_control="no-cache",
+            )
+            return
+
         # Serve static frontend files from public/ (issue signed session cookie on SPA/index load)
         app_mode_routes = {"/": None, "": None, "/passport": "passport", "/studio": "studio", "/converter": "converter"}
         is_app_route = path in app_mode_routes
@@ -807,12 +912,25 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             default_sec = "passport" if "visapassportimage" in host_hdr else "converter"
             visit_sec = app_mode_routes.get(path) or default_sec
             self._track("portal_visit", section=visit_sec, operation="page_load", sid=issued_sid)
+            canon = "/" if path in ("/", "") else path
+            body = _render_seo_html(PUBLIC_DIR / "index.html", canonical_path=canon)
+            self._send_bytes(
+                HTTPStatus.OK,
+                body,
+                content_type="text/html; charset=utf-8",
+                cache_control="no-cache",
+                set_cookie=set_cookie,
+            )
+            return
 
         if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
             if not path.startswith("/api/"):
-                self._send_static_file(
-                    PUBLIC_DIR / "index.html",
+                body = _render_seo_html(PUBLIC_DIR / "index.html", canonical_path="/")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    body,
                     content_type="text/html; charset=utf-8",
+                    cache_control="no-cache",
                     set_cookie=set_cookie,
                 )
                 return

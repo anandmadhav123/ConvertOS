@@ -138,9 +138,19 @@ def main() -> None:
             st_bad, _, _ = req(base, "POST", "/api/analytics/event", {"eventType": "convert"}, {"Cookie": cookie2})
             assert st_bad == 400, "Client must not spoof server-only processing events"
 
-            # Deep-link routes & visapassportimage.com default section tracking
+            # Deep-link routes, SEO files & visapassportimage.com default section tracking
             st_pp, raw_pp, hdrs_pp = req(base, "GET", "/passport")
             assert st_pp == 200 and b"trust-bar" in raw_pp and "set-cookie" in hdrs_pp
+            assert b'rel="canonical" href="https://visapassportimage.com/passport"' in raw_pp
+            assert b"adsbygoogle.js" not in raw_pp
+            assert req(base, "HEAD", "/passport")[0] == 200
+            assert b"visapassportimage.com/sitemap.xml" in req(base, "GET", "/robots.txt")[1]
+            assert b"<loc>https://visapassportimage.com/passport</loc>" in req(base, "GET", "/sitemap.xml")[1]
+            assert req(base, "GET", "/og-image.png")[0] == 200
+            assert req(base, "GET", "/privacy")[0] == 200
+            assert req(base, "GET", "/terms")[0] == 200
+            assert req(base, "GET", "/ads.txt")[0] == 404
+            assert b"noindex, nofollow" in req(base, "GET", "/analytics")[1]
             st_dom, _, hdrs_dom = req(base, "GET", "/", headers={"Host": "visapassportimage.com"})
             assert st_dom == 200 and "set-cookie" in hdrs_dom
 
@@ -269,6 +279,50 @@ def main() -> None:
         print("3. PostgreSQL Adapter & Reconnect Recovery OK")
     finally:
         an_mod.psycopg, an_mod.dict_row = orig_pg, orig_row
+
+    # 4. Verify optional Google AdSense + Search Console injection & CSP update when configured
+    ad_port = free_port()
+    with tempfile.TemporaryDirectory() as ad_tmp:
+        import shutil
+        shutil.copytree(root / "server", Path(ad_tmp) / "server")
+        shutil.copytree(root / "public", Path(ad_tmp) / "public")
+        ad_env = {
+            **os.environ,
+            "PORT": str(ad_port),
+            "ADSENSE_CLIENT_ID": "ca-pub-1234567890123456",
+            "ADSENSE_SLOT_ID": "9876543210",
+            "GOOGLE_SITE_VERIFICATION": "gsc-verify-xyz",
+        }
+        ad_proc = subprocess.Popen(
+            [str(root / ".venv/bin/python"), str(Path(ad_tmp) / "server/app.py")],
+            env=ad_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        ad_base = f"http://127.0.0.1:{ad_port}"
+        try:
+            for _ in range(40):
+                try:
+                    if req(ad_base, "GET", "/api/health")[0] == 200:
+                        break
+                except Exception:
+                    time.sleep(0.15)
+            else:
+                raise RuntimeError("AdSense test server failed to boot")
+
+            st_ads, raw_ads, _ = req(ad_base, "GET", "/ads.txt")
+            assert st_ads == 200 and b"google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0" in raw_ads
+            st_idx, raw_idx, hdr_idx = req(ad_base, "GET", "/")
+            assert st_idx == 200
+            assert b'name="google-adsense-account" content="ca-pub-1234567890123456"' in raw_idx
+            assert b"pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456" in raw_idx
+            assert b'data-ad-slot="9876543210"' in raw_idx
+            assert b'name="google-site-verification" content="gsc-verify-xyz"' in raw_idx
+            assert "pagead2.googlesyndication.com" in hdr_idx.get("content-security-policy", "")
+            print("4. SEO, Sitemap, Policy Pages & AdSense Injection OK")
+        finally:
+            ad_proc.terminate()
+            ad_proc.wait(timeout=5)
 
 
 if __name__ == "__main__":
