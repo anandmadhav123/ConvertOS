@@ -819,7 +819,8 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
 
-        self._send_static_file(target, cache_control="no-cache", set_cookie=set_cookie)
+        cc = "no-cache" if target.suffix.lower() == ".html" else "public, max-age=300"
+        self._send_static_file(target, cache_control=cc, set_cookie=set_cookie)
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)

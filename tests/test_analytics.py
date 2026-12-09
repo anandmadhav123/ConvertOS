@@ -231,7 +231,7 @@ def main() -> None:
         def close(self):
             self.closed = True
 
-    sq = sqlite3.connect(":memory:")
+    sq = sqlite3.connect(":memory:", check_same_thread=False)
     sq.row_factory = sqlite3.Row
     fail_state = {"drop_next": False, "connects": 0}
 

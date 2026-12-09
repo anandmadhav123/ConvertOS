@@ -116,6 +116,11 @@ button, input, select {
   font-family: inherit;
 }
 
+button, a, [role="button"], input, select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .hidden {
   display: none !important;
 }
@@ -136,7 +141,7 @@ button, input, select {
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(110px);
+  filter: blur(75px);
   opacity: 0.22;
   transition: opacity 0.4s ease;
 }
@@ -170,8 +175,8 @@ button, input, select {
   z-index: 50;
   height: 56px;
   background: var(--bg-header);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(160%) blur(14px);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -332,7 +337,7 @@ button, input, select {
   text-align: center;
   max-width: 660px;
   margin: 0 auto 34px;
-  transition: all 0.4s var(--ease-ios);
+  transition: margin-bottom 0.24s var(--ease-ios);
 }
 
 .hero.compact {
@@ -345,7 +350,7 @@ button, input, select {
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.08;
-  transition: font-size 0.35s var(--ease-ios);
+  transition: font-size 0.24s var(--ease-ios);
 }
 
 .hero.compact .hero-title {
@@ -404,11 +409,26 @@ button, input, select {
 /* ==========================================================================
    Split Workspace
    ========================================================================== */
+@keyframes workspaceIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.38fr) minmax(336px, 0.92fr);
   gap: 24px;
   align-items: start;
+}
+
+.workspace:not(.hidden) {
+  animation: workspaceIn 0.22s var(--ease-ios);
 }
 
 .stage-column {
@@ -425,8 +445,8 @@ button, input, select {
   position: relative;
   border-radius: var(--radius-xl);
   background: var(--bg-surface);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1.5px dashed var(--border-strong);
   box-shadow: var(--shadow-card);
   padding: 56px 28px;
@@ -656,8 +676,8 @@ button, input, select {
 .queue-panel {
   border-radius: var(--radius-xl);
   background: var(--bg-surface);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-card);
   overflow: hidden;
@@ -1014,8 +1034,8 @@ button, input, select {
 .inspector-card {
   border-radius: var(--radius-xl);
   background: var(--bg-surface);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--border-hairline);
   box-shadow: var(--shadow-card);
   overflow: hidden;
@@ -1772,8 +1792,12 @@ button, input, select {
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.2s var(--ease-ios);
+  transition: background-color 0.16s var(--ease-ios), color 0.16s var(--ease-ios), box-shadow 0.16s var(--ease-ios), transform 0.12s var(--ease-spring);
   white-space: nowrap;
+}
+
+.mode-btn:active {
+  transform: scale(0.96);
 }
 
 .mode-btn:hover {

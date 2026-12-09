@@ -166,7 +166,7 @@ export class PassportStudioController {
       this.panX = this.dragOriginPanX + (e.clientX - this.dragStartX);
       this.panY = this.dragOriginPanY + (e.clientY - this.dragStartY);
       this._clampPan();
-      this.drawCropPreview();
+      this.scheduleDraw();
     });
     const endDrag = () => {
       this.dragging = false;
@@ -275,7 +275,7 @@ export class PassportStudioController {
     this.els.cropZoomVal.textContent = `${this.zoom.toFixed(2)}×`;
     this._clampPan();
     this._updateSliderTracks();
-    this.drawCropPreview();
+    this.scheduleDraw();
   }
 
   setStraighten(deg) {
@@ -283,7 +283,7 @@ export class PassportStudioController {
     this.els.cropTiltSlider.value = String(this.straighten);
     this.els.cropTiltVal.textContent = `${this.straighten > 0 ? '+' : ''}${this.straighten}°`;
     this._updateSliderTracks();
-    this.drawCropPreview();
+    this.scheduleDraw();
   }
 
   _updateSliderTracks() {
@@ -462,6 +462,14 @@ export class PassportStudioController {
     const x = Math.max(0, Math.min(1 - width, (dispW / 2 - frameW / 2 - this.panX) / dispW));
     const y = Math.max(0, Math.min(1 - height, (dispH / 2 - frameH / 2 - this.panY) / dispH));
     return { x, y, width, height };
+  }
+
+  scheduleDraw() {
+    if (this._drawRaf) return;
+    this._drawRaf = requestAnimationFrame(() => {
+      this._drawRaf = 0;
+      this.drawCropPreview();
+    });
   }
 
   drawCropPreview() {

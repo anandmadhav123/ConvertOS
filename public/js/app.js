@@ -1012,6 +1012,8 @@ function bindGlobalEvents() {
 async function bootstrap() {
   initTheme();
   bindGlobalEvents();
+  const initialMode = resolveInitialMode();
+  setMode(initialMode, { updateUrl: false, trackTab: false });
 
   try {
     const [fmtRes, healthRes, passportRes] = await Promise.all([
@@ -1071,10 +1073,9 @@ async function bootstrap() {
       showToast,
     });
 
-    const initialMode = resolveInitialMode();
-    setMode(initialMode, { updateUrl: false, trackTab: false });
+    setMode(state.mode, { updateUrl: false, trackTab: false });
     updateGlobalUI();
-    trackEvent('section_view', { section: initialMode, operation: 'initial_view' });
+    trackEvent('section_view', { section: state.mode, operation: 'initial_view' });
   } catch (err) {
     console.error('Bootstrap error:', err);
     showToast('Could not connect to ConvertOS backend.');

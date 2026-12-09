@@ -154,6 +154,10 @@ class AnalyticsStore:
         self._secret = hash_secret
         self._pg_dsn = _resolve_pg_dsn(dsn)
         self._pg_conn: Any = None
+        self._pg_queue: Optional["queue.Queue[Tuple[Any, ...]]"] = None
+        self._pg_stop = threading.Event()
+        self._pg_thread: Optional[threading.Thread] = None
+        self._pg_idle_cond = threading.Condition()
         if self._pg_dsn:
             if psycopg is None:
                 raise RuntimeError("PostgreSQL analytics URL is set, but psycopg[binary] is not installed.")
@@ -164,6 +168,12 @@ class AnalyticsStore:
             self.lock = lock
 
         self._init_schema()
+        if self.backend == "postgresql":
+            self._pg_queue = queue.Queue(maxsize=4000)
+            self._pg_thread = threading.Thread(
+                target=self._pg_writer_loop, name="ConvertOS-PgAnalytics", daemon=True
+            )
+            self._pg_thread.start()
         self.posthog = PostHogForwarder(
             api_key=os.environ.get("POSTHOG_API_KEY", ""),
             host=os.environ.get("POSTHOG_HOST", "https://us.i.posthog.com"),
@@ -188,6 +198,66 @@ class AnalyticsStore:
             except Exception:
                 pass
             self._pg_conn = None
+
+    _INSERT_SQL = """
+        INSERT INTO analytics_events (
+            visitor_id, event_type, section, operation,
+            target_format, country_code, status, duration_ms,
+            meta_json, day_utc, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+
+    def _pg_writer_loop(self) -> None:
+        """Drain queued analytics events to PostgreSQL in batches without blocking HTTP threads."""
+        assert self._pg_queue is not None
+        while not self._pg_stop.is_set() or not self._pg_queue.empty():
+            try:
+                first = self._pg_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            batch = [first]
+            while len(batch) < 32:
+                try:
+                    batch.append(self._pg_queue.get_nowait())
+                except queue.Empty:
+                    break
+            try:
+                self._execute_batch_pg(batch)
+            except Exception:
+                pass
+            finally:
+                for _ in batch:
+                    self._pg_queue.task_done()
+                if self._pg_queue.empty():
+                    with self._pg_idle_cond:
+                        self._pg_idle_cond.notify_all()
+
+    def _execute_batch_pg(self, rows: List[Tuple[Any, ...]]) -> None:
+        adapted = self._INSERT_SQL.replace("?", "%s")
+        pg_errors = (psycopg.OperationalError, psycopg.InterfaceError)  # type: ignore[union-attr]
+        with self.lock:
+            for attempt in range(2):
+                try:
+                    pg = self._ensure_pg_conn()
+                    with pg.cursor() as cur:
+                        for row in rows:
+                            cur.execute(adapted, row)
+                    return
+                except pg_errors:
+                    self._reset_pg_conn()
+                    if attempt == 1:
+                        raise
+
+    def _flush_pg(self, timeout: float = 2.5) -> None:
+        if self._pg_queue is None:
+            return
+        deadline = time.monotonic() + timeout
+        with self._pg_idle_cond:
+            while self._pg_queue.unfinished_tasks > 0:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._pg_idle_cond.wait(timeout=min(0.05, rem))
 
     def _execute(self, sql: str, params: Tuple[Any, ...] = (), *, fetch: str = "none") -> Any:
         """Run SQL uniformly on SQLite or PostgreSQL, reconnecting once if serverless Postgres drops idle TCP."""
@@ -294,16 +364,14 @@ class AnalyticsStore:
         day_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
         meta_str = json.dumps(safe_meta, separators=(",", ":"))
 
-        self._execute(
-            """
-            INSERT INTO analytics_events (
-                visitor_id, event_type, section, operation,
-                target_format, country_code, status, duration_ms,
-                meta_json, day_utc, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (visitor_id, ev, sec, op, fmt, cc, st, dur, meta_str, day_utc, ts),
-        )
+        row_params = (visitor_id, ev, sec, op, fmt, cc, st, dur, meta_str, day_utc, ts)
+        if self._pg_queue is not None:
+            try:
+                self._pg_queue.put_nowait(row_params)
+            except queue.Full:
+                pass
+        else:
+            self._execute(self._INSERT_SQL, row_params)
 
         self.posthog.enqueue(
             visitor_id,
@@ -321,6 +389,7 @@ class AnalyticsStore:
         return True
 
     def get_summary(self, days: int = 30, now: Optional[float] = None) -> Dict[str, Any]:
+        self._flush_pg()
         days = max(1, min(365, int(days)))
         ts = now if now is not None else time.time()
         since_ts = ts - days * 86400
@@ -577,6 +646,7 @@ class AnalyticsStore:
         }
 
     def export_csv(self, days: int = 30) -> str:
+        self._flush_pg()
         since_ts = time.time() - max(1, min(365, int(days))) * 86400
         rows = self._execute(
             """
@@ -628,5 +698,9 @@ class AnalyticsStore:
 
     def close(self) -> None:
         self.posthog.stop()
+        self._pg_stop.set()
+        self._flush_pg(timeout=2.0)
+        if self._pg_thread is not None and self._pg_thread.is_alive():
+            self._pg_thread.join(timeout=1.5)
         with self.lock:
             self._reset_pg_conn()
