@@ -793,15 +793,20 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             self._send_static_file(PUBLIC_DIR / "analytics.html", content_type="text/html; charset=utf-8")
             return
 
-        # Serve static frontend files from public/ (issue signed session cookie on index load)
-        rel = "index.html" if path in ("/", "") else path.lstrip("/")
+        # Serve static frontend files from public/ (issue signed session cookie on SPA/index load)
+        app_mode_routes = {"/": None, "": None, "/passport": "passport", "/studio": "studio", "/converter": "converter"}
+        is_app_route = path in app_mode_routes
+        rel = "index.html" if is_app_route else path.lstrip("/")
         target = (PUBLIC_DIR / rel).resolve()
         set_cookie = None
         issued_sid = caller_sid
-        if rel == "index.html":
+        if is_app_route or rel == "index.html":
             if not issued_sid:
                 issued_sid, _tok, set_cookie = self._issue_session()
-            self._track("portal_visit", section="converter", operation="page_load", sid=issued_sid)
+            host_hdr = (self.headers.get("Host") or "").lower()
+            default_sec = "passport" if "visapassportimage" in host_hdr else "converter"
+            visit_sec = app_mode_routes.get(path) or default_sec
+            self._track("portal_visit", section=visit_sec, operation="page_load", sid=issued_sid)
 
         if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
             if not path.startswith("/api/"):

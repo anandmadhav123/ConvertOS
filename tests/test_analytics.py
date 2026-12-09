@@ -138,13 +138,19 @@ def main() -> None:
             st_bad, _, _ = req(base, "POST", "/api/analytics/event", {"eventType": "convert"}, {"Cookie": cookie2})
             assert st_bad == 400, "Client must not spoof server-only processing events"
 
+            # Deep-link routes & visapassportimage.com default section tracking
+            st_pp, raw_pp, hdrs_pp = req(base, "GET", "/passport")
+            assert st_pp == 200 and b"trust-bar" in raw_pp and "set-cookie" in hdrs_pp
+            st_dom, _, hdrs_dom = req(base, "GET", "/", headers={"Host": "visapassportimage.com"})
+            assert st_dom == 200 and "set-cookie" in hdrs_dom
+
             # Verify rich analytics summary!
             st_sum, raw_sum, _ = req(base, "GET", "/api/analytics/summary?days=30", headers={"Authorization": f"Bearer {token}"})
             assert st_sum == 200
             summary = json.loads(raw_sum)
-            assert summary["users"]["uniqueWindow"] == 2, f"Expected 2 unique users, got {summary['users']}"
-            assert summary["users"]["dauToday"] == 2
-            assert summary["users"]["totalVisits"] == 2
+            assert summary["users"]["uniqueWindow"] == 4, f"Expected 4 unique users, got {summary['users']}"
+            assert summary["users"]["dauToday"] == 4
+            assert summary["users"]["totalVisits"] == 4
 
             sec_map = {s["section"]: s for s in summary["sections"]}
             assert sec_map["converter"]["uniqueUsers"] == 1

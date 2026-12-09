@@ -366,6 +366,37 @@ button, input, select {
   font-size: 14.5px;
 }
 
+.trust-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.hero.compact .trust-bar {
+  margin-top: 10px;
+}
+
+.trust-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.trust-pill .ico-sm {
+  width: 13px;
+  height: 13px;
+  color: var(--green-bright);
+  flex-shrink: 0;
+}
+
 .mobile-br {
   display: none;
 }

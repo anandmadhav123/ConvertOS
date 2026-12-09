@@ -265,7 +265,25 @@ async function loadPortraitSample() {
   }
 }
 
-function setMode(mode) {
+function resolveDomainDefaultMode() {
+  const host = (window.location.hostname || '').toLowerCase();
+  return host.includes('visapassportimage') ? 'passport' : 'converter';
+}
+
+function resolveInitialMode() {
+  const params = new URLSearchParams(window.location.search);
+  const qMode = (params.get('mode') || '').toLowerCase();
+  if (['converter', 'studio', 'passport'].includes(qMode)) return qMode;
+
+  const p = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
+  if (p === '/passport') return 'passport';
+  if (p === '/studio') return 'studio';
+  if (p === '/converter') return 'converter';
+
+  return resolveDomainDefaultMode();
+}
+
+function setMode(mode, { updateUrl = true, trackTab = true } = {}) {
   state.mode = ['converter', 'studio', 'passport'].includes(mode) ? mode : 'converter';
   const isConverter = state.mode === 'converter';
   const isStudio = state.mode === 'studio';
@@ -301,7 +319,16 @@ function setMode(mode) {
       'Drop your photos, tap a format, target KB size, or batch compose — with resumable upload & download.';
   }
 
-  trackEvent('section_view', { section: state.mode, operation: `tab:${state.mode}` });
+  if (updateUrl && window.history?.replaceState) {
+    const nextPath = state.mode === resolveDomainDefaultMode() ? '/' : `/${state.mode}`;
+    if (window.location.pathname !== nextPath) {
+      window.history.replaceState(null, '', nextPath);
+    }
+  }
+
+  if (trackTab) {
+    trackEvent('section_view', { section: state.mode, operation: `tab:${state.mode}` });
+  }
 }
 
 async function runBatchCompose(mode, options = {}) {
@@ -1044,8 +1071,10 @@ async function bootstrap() {
       showToast,
     });
 
+    const initialMode = resolveInitialMode();
+    setMode(initialMode, { updateUrl: false, trackTab: false });
     updateGlobalUI();
-    trackEvent('section_view', { section: 'converter', operation: 'initial_view' });
+    trackEvent('section_view', { section: initialMode, operation: 'initial_view' });
   } catch (err) {
     console.error('Bootstrap error:', err);
     showToast('Could not connect to ConvertOS backend.');
