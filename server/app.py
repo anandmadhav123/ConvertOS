@@ -624,6 +624,12 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if re.fullmatch(r"/google[0-9a-fA-F]+\.html", path):
+            fp = (PUBLIC_DIR / path.lstrip("/")).resolve()
+            if str(fp).startswith(str(PUBLIC_DIR.resolve())) and fp.is_file():
+                self._send_bytes(HTTPStatus.OK, fp.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
+                return
+
         if path in ("/", "", "/passport", "/studio", "/converter", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/og-image.png"):
             if path in ("/privacy", "/terms"):
                 html_file = PUBLIC_DIR / f"{path.lstrip('/')}.html"
