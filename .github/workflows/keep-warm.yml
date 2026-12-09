@@ -1,0 +1,26 @@
+name: Keep Render Warm
+
+on:
+  schedule:
+    # Off-peak minutes avoid GitHub Actions :00/:30 queue jitter while staying under Render's 15m idle sleep
+    - cron: "3,13,23,33,43,53 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-render-warm
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    if: github.repository == 'anandmadhav123/ConvertOS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping /api/health
+        run: |
+          status=$(curl -sS -o /dev/null -w "%{http_code}" --retry 2 --max-time 55 https://visapassportimage.com/api/health)
+          echo "GET https://visapassportimage.com/api/health -> HTTP ${status}"
+          test "$status" = "200"
