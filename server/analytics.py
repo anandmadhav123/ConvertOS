@@ -47,6 +47,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "studio_process",
         "batch_compose",
         "batch_zip",
+        "verify_photo",
         "download_start",
         "download_pause",
         "download_resume",
@@ -65,6 +66,7 @@ ALLOWED_SECTIONS = frozenset(
         "studio:privacy",
         "studio:info",
         "passport",
+        "verify",
         "compare_modal",
         "portal",
     }
@@ -619,6 +621,37 @@ class AnalyticsStore:
                 for r in recent_rows
             ]
 
+            q_rows = self._execute(
+                """
+                SELECT event_type, meta_json
+                FROM analytics_events
+                WHERE created_at >= ?
+                  AND event_type IN ('convert', 'passport_process', 'studio_process', 'batch_compose', 'verify_photo')
+                """,
+                (since_ts,),
+                fetch="all",
+            )
+            total_verified_outputs = 0
+            passed_outputs = 0
+            advisory_outputs = 0
+            verify_checks = 0
+            verify_passed = 0
+            for qr in q_rows:
+                try:
+                    m = json.loads(qr["meta_json"] or "{}")
+                except Exception:
+                    m = {}
+                if qr["event_type"] == "verify_photo":
+                    verify_checks += 1
+                    if m.get("verifiedOk"):
+                        verify_passed += 1
+                elif "verifiedOk" in m:
+                    total_verified_outputs += 1
+                    if m.get("verifiedOk"):
+                        passed_outputs += 1
+                    if int(m.get("advisoryCount") or 0) > 0:
+                        advisory_outputs += 1
+
         return {
             "windowDays": days,
             "analyticsBackend": self.backend,
@@ -634,6 +667,14 @@ class AnalyticsStore:
                 "newUsers": max(0, int(unique_users_window) - int(returning_users)),
                 "totalVisits": int(total_visits),
                 "totalEvents": int(total_events),
+            },
+            "quality": {
+                "totalVerifiedOutputs": total_verified_outputs,
+                "passedOutputs": passed_outputs,
+                "passRatePct": round((passed_outputs / total_verified_outputs) * 100, 1) if total_verified_outputs else 100.0,
+                "advisoryOutputs": advisory_outputs,
+                "verifyToolChecks": verify_checks,
+                "verifyToolPassed": verify_passed,
             },
             "funnel": funnel,
             "sections": sections,

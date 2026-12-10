@@ -17,6 +17,7 @@ const els = {
   exportCsvBtn: document.getElementById('exportCsvBtn'),
   lockBtn: document.getElementById('lockBtn'),
   kpiGrid: document.getElementById('kpiGrid'),
+  qualityGrid: document.getElementById('qualityGrid'),
   dailyTrendChart: document.getElementById('dailyTrendChart'),
   funnelBars: document.getElementById('funnelBars'),
   sectionsBars: document.getElementById('sectionsBars'),
@@ -130,6 +131,41 @@ function renderDashboard(s, m) {
       el('div', 'an-kpi-sub', k.sub)
     );
     els.kpiGrid.appendChild(card);
+  }
+
+  // 1b. Output Verification & Quality KPIs
+  const q = s.quality || {};
+  els.qualityGrid.innerHTML = '';
+  const qualityKpis = [
+    {
+      label: 'Verified Pass Rate',
+      val: `${q.passRatePct ?? 100}%`,
+      sub: `${q.passedOutputs ?? 0} of ${q.totalVerifiedOutputs ?? 0} verified exports`,
+    },
+    {
+      label: 'Outputs Audited',
+      val: (q.totalVerifiedOutputs ?? 0).toLocaleString(),
+      sub: 'Server parameter checks',
+    },
+    {
+      label: 'Photo Advisories',
+      val: (q.advisoryOutputs ?? 0).toLocaleString(),
+      sub: 'Non-blocking helpful tips',
+    },
+    {
+      label: 'Verify Tool Audits',
+      val: (q.verifyToolChecks ?? 0).toLocaleString(),
+      sub: `${q.verifyToolPassed ?? 0} compliant (/verify)`,
+    },
+  ];
+  for (const k of qualityKpis) {
+    const card = el('div', 'an-kpi');
+    card.append(
+      el('div', 'an-kpi-label', k.label),
+      el('div', 'an-kpi-val', k.val),
+      el('div', 'an-kpi-sub', k.sub)
+    );
+    els.qualityGrid.appendChild(card);
   }
 
   // 2. Daily Trend Bar Chart

@@ -154,6 +154,36 @@ def main() -> None:
                 "uploadId": uid2, "edit": {"filter": "vivid", "outputFormat": "png"}
             }, {"Cookie": cookie2})
 
+            # Batch Compose verification + SHA-256 integrity
+            st_comp, raw_comp, _ = req(base, "POST", "/api/batch/compose", {
+                "mode": "collage",
+                "uploadIds": [uid2, uid2],
+                "options": {"columns": 2, "paddingPx": 8, "bgColor": "#FFFFFF", "outputFormat": "png"}
+            }, {"Cookie": cookie2})
+            assert st_comp == 200, f"batch compose failed {st_comp}: {raw_comp}"
+            comp_data = json.loads(raw_comp)
+            assert comp_data["verification"]["allPassed"] is True
+            assert comp_data["sha256"] == comp_data["verification"]["sha256"]
+
+            # User visits /verify and runs standalone /api/verify checks (preset mismatch -> custom pass)
+            req(base, "POST", "/api/analytics/event", {"eventType": "section_view", "section": "verify"}, {"Cookie": cookie2})
+            st_vf1, raw_vf1, _ = req(base, "POST", "/api/verify", {
+                "uploadId": uid2,
+                "specId": "us-passport-visa",
+            }, {"Cookie": cookie2})
+            assert st_vf1 == 200
+            vf1 = json.loads(raw_vf1)
+            assert vf1["verification"]["allPassed"] is False
+            assert vf1["canAutoFix"] is True
+
+            st_vf2, raw_vf2, _ = req(base, "POST", "/api/verify", {
+                "uploadId": uid2,
+                "customRules": {"format": "png", "widthPx": 400, "heightPx": 400, "maxKb": 100}
+            }, {"Cookie": cookie2})
+            assert st_vf2 == 200
+            vf2 = json.loads(raw_vf2)
+            assert vf2["verification"]["allPassed"] is True, f"vf2={vf2}"
+
             # Reject bogus client event types
             st_bad, _, _ = req(base, "POST", "/api/analytics/event", {"eventType": "convert"}, {"Cookie": cookie2})
             assert st_bad == 400, "Client must not spoof server-only processing events"
@@ -164,8 +194,13 @@ def main() -> None:
             assert b'rel="canonical" href="https://visapassportimage.com/passport"' in raw_pp
             assert b"adsbygoogle.js" not in raw_pp
             assert req(base, "HEAD", "/passport")[0] == 200
+            st_vf_pg, raw_vf_pg, _ = req(base, "GET", "/verify")
+            assert st_vf_pg == 200 and b'rel="canonical" href="https://visapassportimage.com/verify"' in raw_vf_pg
+            assert req(base, "HEAD", "/verify")[0] == 200
             assert b"visapassportimage.com/sitemap.xml" in req(base, "GET", "/robots.txt")[1]
-            assert b"<loc>https://visapassportimage.com/passport</loc>" in req(base, "GET", "/sitemap.xml")[1]
+            sitemap_raw = req(base, "GET", "/sitemap.xml")[1]
+            assert b"<loc>https://visapassportimage.com/passport</loc>" in sitemap_raw
+            assert b"<loc>https://visapassportimage.com/verify</loc>" in sitemap_raw
             assert req(base, "GET", "/og-image.png")[0] == 200
             assert req(base, "GET", "/privacy")[0] == 200
             assert req(base, "GET", "/terms")[0] == 200
@@ -181,21 +216,32 @@ def main() -> None:
             st_sum, raw_sum, _ = req(base, "GET", "/api/analytics/summary?days=30", headers={"Authorization": f"Bearer {token}"})
             assert st_sum == 200
             summary = json.loads(raw_sum)
-            assert summary["users"]["uniqueWindow"] == 4, f"Expected 4 unique users, got {summary['users']}"
-            assert summary["users"]["dauToday"] == 4
-            assert summary["users"]["totalVisits"] == 4
+            assert summary["users"]["uniqueWindow"] == 5, f"Expected 5 unique users, got {summary['users']}"
+            assert summary["users"]["dauToday"] == 5
+            assert summary["users"]["totalVisits"] == 5
 
             sec_map = {s["section"]: s for s in summary["sections"]}
             assert sec_map["converter"]["uniqueUsers"] == 1
             assert sec_map["passport"]["uniqueUsers"] == 1
             assert sec_map["studio"]["uniqueUsers"] == 1
+            assert sec_map["verify"]["uniqueUsers"] == 1
 
             op_map = {o["eventType"]: o for o in summary["operations"]}
             assert op_map["convert"]["count"] == 1 and op_map["convert"]["uniqueUsers"] == 1
             assert op_map["passport_process"]["count"] == 2 and op_map["passport_process"]["uniqueUsers"] == 1
             assert op_map["studio_process"]["count"] == 1 and op_map["studio_process"]["uniqueUsers"] == 1
+            assert op_map["batch_compose"]["count"] == 1 and op_map["batch_compose"]["uniqueUsers"] == 1
+            assert op_map["verify_photo"]["count"] == 2 and op_map["verify_photo"]["uniqueUsers"] == 1
             assert op_map["upload_complete"]["count"] == 2 and op_map["upload_complete"]["uniqueUsers"] == 2
             assert op_map["download_start"]["count"] == 1
+
+            q_stats = summary.get("quality", {})
+            assert q_stats.get("totalVerifiedOutputs", 0) >= 4, f"Expected >=4 verified outputs, got {q_stats}"
+            assert q_stats.get("passedOutputs", 0) >= 4
+            assert q_stats.get("advisoryOutputs", 0) >= 1
+            assert q_stats.get("verifyToolChecks", 0) == 2
+            assert q_stats.get("verifyToolPassed", 0) == 1
+            assert q_stats.get("passRatePct", 0) > 0
 
             assert summary["analyticsBackend"] == "sqlite"
             assert summary["analyticsPersistent"] is True
@@ -346,6 +392,18 @@ def main() -> None:
         finally:
             ad_proc.terminate()
             ad_proc.wait(timeout=5)
+
+    # 5. Verify DOM IDs referenced in JS modules exist in corresponding HTML files
+    idx_html = (root / "public/index.html").read_text(encoding="utf-8")
+    an_html = (root / "public/analytics.html").read_text(encoding="utf-8")
+    for js_name, html_text in [("verify_mode.js", idx_html), ("analytics_dashboard.js", an_html)]:
+        js_text = (root / "public/js" / js_name).read_text(encoding="utf-8")
+        missing = [
+            el_id for el_id in re.findall(r"getElementById\(['\"]([A-Za-z0-9_-]+)['\"]\)", js_text)
+            if f'id="{el_id}"' not in html_text
+        ]
+        assert not missing, f"{js_name} references missing HTML IDs: {missing}"
+    print("5. Frontend DOM ID Binding Checks OK")
 
 
 if __name__ == "__main__":

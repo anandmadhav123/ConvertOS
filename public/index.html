@@ -126,6 +126,9 @@
         <button class="mode-btn" id="modePassportBtn" type="button" data-mode="passport">
           Passport &amp; Visa
         </button>
+        <button class="mode-btn" id="modeVerifyBtn" type="button" data-mode="verify">
+          Verify Photo
+        </button>
       </nav>
 
       <div class="topbar-actions">
@@ -731,6 +734,118 @@
         </div>
       </aside>
     </div>
+
+    <!-- Standalone Photo Verification & Audit Workspace (/verify) -->
+    <div class="workspace hidden" id="verifyWorkspace">
+      <section class="stage-column">
+        <div class="dropzone" id="verifyDropzone" role="button" tabindex="0" aria-label="Drop any photo to verify portal compliance">
+          <input
+            type="file"
+            id="verifyFileInput"
+            accept="image/*,.heic,.heif,.avif,.webp,.tif,.tiff,.bmp,.ico,.psd"
+            hidden
+          />
+          <div class="dropzone-content">
+            <div class="dropzone-glyph" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 4l11 4.5v8.8c0 7-4.7 12.2-11 14.7C11.7 29.5 7 24.3 7 17.3V8.5L18 4Z"/>
+                <path d="M13 18.2l3.4 3.4L23.5 14"/>
+              </svg>
+            </div>
+            <div class="dropzone-copy">
+              <div class="dropzone-title">Drop any photo to verify</div>
+              <div class="dropzone-hint">Check WhatsApp, camera, or downloaded photos for exact px, DPI, KB limits, format &amp; GPS EXIF</div>
+            </div>
+            <div class="dropzone-cta-row">
+              <button class="btn btn-primary" id="verifyChooseBtn" type="button">Choose Photo to Check</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="passport-result-card hidden" id="verifyResultCard">
+          <div class="passport-result-grid">
+            <div class="passport-result-preview">
+              <img id="verifyPreviewImg" alt="Photo under audit" />
+            </div>
+            <div class="passport-result-details">
+              <h3 class="passport-result-title" id="verifyResultTitle">Uploaded Photo</h3>
+              <p class="param-sub" id="verifyResultSub" style="margin:0 0 10px;"></p>
+              <div id="verifyCertWrap"></div>
+              <div class="passport-download-row" style="margin-top:10px;">
+                <button class="btn btn-primary hidden" id="verifyAutoFixBtn" type="button">
+                  <span id="verifyAutoFixLabel">Auto-Fix in Passport Studio →</span>
+                </button>
+                <button class="btn btn-ghost" id="verifyRecheckBtn" type="button">Re-Check</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector-column">
+        <div class="inspector-card">
+          <div class="inspector-section" style="padding-bottom:14px;">
+            <div class="section-label-row">
+              <span class="section-label">Verification Rules</span>
+            </div>
+            <div class="segmented">
+              <button class="seg-btn active" id="verifyModePresetBtn" type="button">12-Country Specs</button>
+              <button class="seg-btn" id="verifyModeCustomBtn" type="button">Custom Limits</button>
+            </div>
+          </div>
+
+          <div id="verifyPresetPane">
+            <div class="divider"></div>
+            <div class="inspector-section">
+              <div class="section-label-row">
+                <span class="section-label">Select Country</span>
+                <span class="format-tagline-pill" id="verifySelectedCountryPill">🇺🇸 United States</span>
+              </div>
+              <div class="country-grid" id="verifyCountryGrid"></div>
+            </div>
+            <div class="divider"></div>
+            <div class="inspector-section">
+              <div class="section-label-row">
+                <span class="section-label">Document / Visa Type</span>
+              </div>
+              <div class="doc-type-pills" id="verifyDocTypePills"></div>
+              <div class="spec-summary-card" id="verifySpecSummary"></div>
+            </div>
+          </div>
+
+          <div class="hidden" id="verifyCustomPane">
+            <div class="divider"></div>
+            <div class="inspector-section" style="display:flex;flex-direction:column;gap:12px;">
+              <div>
+                <label class="param-label" for="verifyCustomFormat">Required Format</label>
+                <select class="studio-text-input" id="verifyCustomFormat" style="margin-top:5px;">
+                  <option value="">Any Image Format</option>
+                  <option value="jpeg" selected>JPEG</option>
+                  <option value="png">PNG</option>
+                  <option value="webp">WebP</option>
+                  <option value="avif">AVIF</option>
+                </select>
+              </div>
+              <div>
+                <label class="param-label" for="verifyCustomMaxKb">Max File Size (KB)</label>
+                <input class="studio-text-input" id="verifyCustomMaxKb" type="number" min="0" value="240" style="margin-top:5px;" />
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="param-label" for="verifyCustomWidth">Width (px)</label>
+                  <input class="studio-text-input" id="verifyCustomWidth" type="number" min="0" placeholder="Optional" style="margin-top:5px;" />
+                </div>
+                <div>
+                  <label class="param-label" for="verifyCustomHeight">Height (px)</label>
+                  <input class="studio-text-input" id="verifyCustomHeight" type="number" min="0" placeholder="Optional" style="margin-top:5px;" />
+                </div>
+              </div>
+              <button class="btn btn-primary" id="verifyCustomApplyBtn" type="button">Apply Custom Audit</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
   </main>
 
   <!-- Before / After Interactive Comparison Modal -->
@@ -981,6 +1096,7 @@
         <a href="/passport">Passport &amp; Visa</a>
         <a href="/studio">Studio Editor</a>
         <a href="/converter">Image Converter</a>
+        <a href="/verify">Verify Photo</a>
         <a href="/privacy">Privacy Policy</a>
         <a href="/terms">Terms of Service</a>
       </nav>

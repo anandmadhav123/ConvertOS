@@ -54,7 +54,8 @@ from converter import (
 )
 from formats import DEFAULT_OPTIONS, FORMAT_DEFINITIONS, RESOLUTION_PRESETS, SMART_PRESETS
 from passport_engine import generate_sample_portrait_png, process_passport_photo
-from passport_specs import PASSPORT_COUNTRIES
+from passport_specs import PASSPORT_COUNTRIES, PASSPORT_SPEC_MAP
+from verifier import verify_output_file
 from security import (
     ALLOW_IFRAME_EMBED,
     SECURITY_HEADERS,
@@ -631,7 +632,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 self._send_bytes(HTTPStatus.OK, fp.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
                 return
 
-        if path in ("/", "", "/passport", "/studio", "/converter", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/og-image.png"):
+        if path in ("/", "", "/passport", "/studio", "/converter", "/verify", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/og-image.png"):
             if path in ("/privacy", "/terms"):
                 html_file = PUBLIC_DIR / f"{path.lstrip('/')}.html"
                 body = _render_seo_html(html_file, canonical_path=path)
@@ -906,7 +907,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             return
 
         # Serve static frontend files from public/ (issue signed session cookie on SPA/index load)
-        app_mode_routes = {"/": None, "": None, "/passport": "passport", "/studio": "studio", "/converter": "converter"}
+        app_mode_routes = {"/": None, "": None, "/passport": "passport", "/studio": "studio", "/converter": "converter", "/verify": "verify"}
         is_app_route = path in app_mode_routes
         rel = "index.html" if is_app_route else path.lstrip("/")
         target = (PUBLIC_DIR / rel).resolve()
@@ -1208,6 +1209,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
 
                 src_fmt = (session.get("format") or "img").lower()
                 out_fmt = result["format"].lower()
+                v_meta = result.get("verification") or {}
                 self._track(
                     "convert",
                     section="converter",
@@ -1217,6 +1219,8 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     meta={
                         "targetSizeKb": int((options or {}).get("targetSizeKb") or 0),
                         "resizeMode": str((options or {}).get("resizeMode") or "original"),
+                        "verifiedOk": bool(v_meta.get("allPassed", True)),
+                        "advisoryCount": len(v_meta.get("advisories") or []),
                     },
                     sid=session["ownerSid"],
                 )
@@ -1261,6 +1265,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     _persist_output_record(sheet, upload_id=upload_id, owner_sid=session["ownerSid"])
 
                 country_code = str(result.get("spec", {}).get("countryName") or spec_id.split("-")[0]).upper()[:16]
+                v_meta = result.get("verification") or {}
                 self._track(
                     "passport_process",
                     section="passport",
@@ -1268,7 +1273,11 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     target_format="jpeg",
                     country_code=country_code,
                     duration_ms=int(result.get("durationMs", 0)),
-                    meta={"printSheet": bool(sheet)},
+                    meta={
+                        "printSheet": bool(sheet),
+                        "verifiedOk": bool(v_meta.get("allPassed", True)),
+                        "advisoryCount": len(v_meta.get("advisories") or []),
+                    },
                     sid=session["ownerSid"],
                 )
 
@@ -1322,12 +1331,17 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 if int(edit.get("cornerRadius") or 0) > 0:
                     tools_used.append("cutout")
                 op_label = "+".join(tools_used) if tools_used else "crop/tone"
+                v_meta = result.get("verification") or {}
                 self._track(
                     "studio_process",
                     section="studio",
                     operation=op_label,
                     target_format=result["format"],
                     duration_ms=int(result.get("durationMs", 0)),
+                    meta={
+                        "verifiedOk": bool(v_meta.get("allPassed", True)),
+                        "advisoryCount": len(v_meta.get("advisories") or []),
+                    },
                     sid=session["ownerSid"],
                 )
 
@@ -1380,18 +1394,126 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 result = process_batch_compose(entries, mode, options, work_dir / "out")
                 _persist_output_record(result, upload_id=str(upload_ids[0]), owner_sid=owner_sid)
 
+                v_meta = result.get("verification") or {}
                 self._track(
                     "batch_compose",
                     section="converter",
                     operation=mode,
                     target_format=result["format"],
                     duration_ms=int(result.get("durationMs", 0)),
-                    meta={"count": len(entries)},
+                    meta={
+                        "count": len(entries),
+                        "verifiedOk": bool(v_meta.get("allPassed", True)),
+                        "advisoryCount": len(v_meta.get("advisories") or []),
+                    },
                     sid=owner_sid,
                 )
 
                 public_result = {k: v for k, v in result.items() if k not in ("outputPath", "previewPath")}
                 self._send_json(HTTPStatus.OK, public_result)
+            except ImageTooLargeError as exc:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+            except UnsupportedImageError as exc:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            return
+
+        # 3e. Independent Re-Verify Any Photo Tool (/verify)
+        if path == "/api/verify":
+            work_dir = Path(tempfile.mkdtemp(prefix="verify_", dir=WORK_TMP_DIR))
+            try:
+                body = self._read_json()
+                upload_id = str(body.get("uploadId", ""))
+                spec_id = str(body.get("specId", "")).strip()
+                custom = body.get("customRules") if isinstance(body.get("customRules"), dict) else {}
+
+                session = state.get_upload(upload_id)
+                if not session or session.get("status") != "completed" or not session.get("storageKey"):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Completed upload not found."})
+                    return
+                if not self._check_ownership(session["ownerSid"], caller_sid):
+                    return
+
+                local_src = storage.ensure_local(session["storageKey"], work_dir / Path(session["storageKey"]).name)
+                spec = PASSPORT_SPEC_MAP.get(spec_id) if spec_id else None
+
+                if spec:
+                    contract: Dict[str, Any] = {
+                        "mode": "verify",
+                        "expectedFormat": "jpeg",
+                        "expectedWidth": int(spec["widthPx"]),
+                        "expectedHeight": int(spec["heightPx"]),
+                        "minKb": int(spec["minKb"]),
+                        "maxKb": int(spec["maxKb"]),
+                        "expectedDpi": int(spec["dpi"]),
+                        "expectedColorMode": "RGB",
+                        "stripMetadata": True,
+                        "checkBackdrop": True,
+                    }
+                    op_name = spec["id"]
+                    cc = str(spec.get("countryName") or spec["id"].split("-")[0]).upper()[:16]
+                    target_fmt = "jpeg"
+                else:
+                    exp_fmt = str(custom.get("format") or "").strip().lower()
+                    exp_w = int(custom.get("widthPx") or 0) or None
+                    exp_h = int(custom.get("heightPx") or 0) or None
+                    max_kb = int(custom.get("maxKb") or 0)
+                    min_kb = int(custom.get("minKb") or 0)
+                    contract = {
+                        "mode": "verify",
+                        "expectedFormat": exp_fmt or None,
+                        "expectedWidth": exp_w,
+                        "expectedHeight": exp_h,
+                        "minKb": min_kb if (min_kb > 0 or max_kb > 0) and max_kb > 0 else None,
+                        "maxKb": max_kb if max_kb > 0 and min_kb > 0 else None,
+                        "targetSizeKb": max_kb if max_kb > 0 and min_kb == 0 else 0,
+                        "expectedDpi": int(custom.get("dpi") or 0),
+                        "stripMetadata": bool(custom.get("stripMetadata", True)),
+                    }
+                    op_name = "custom"
+                    cc = ""
+                    target_fmt = exp_fmt or str(session.get("format") or "")
+
+                verification = verify_output_file(local_src, contract)
+                self._track(
+                    "verify_photo",
+                    section="verify",
+                    operation=op_name,
+                    target_format=target_fmt,
+                    country_code=cc,
+                    meta={
+                        "verifiedOk": bool(verification["allPassed"]),
+                        "advisoryCount": len(verification.get("advisories") or []),
+                    },
+                    sid=session["ownerSid"],
+                )
+
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "uploadId": upload_id,
+                        "spec": (
+                            {
+                                "id": spec["id"],
+                                "title": spec["title"],
+                                "countryName": spec["countryName"],
+                                "countryFlag": spec["countryFlag"],
+                                "physical": spec["physical"],
+                                "portal": spec["portal"],
+                                "minKb": int(spec["minKb"]),
+                                "maxKb": int(spec["maxKb"]),
+                            }
+                            if spec
+                            else None
+                        ),
+                        "verification": verification,
+                        "canAutoFix": bool(spec),
+                    },
+                )
             except ImageTooLargeError as exc:
                 self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
             except UnsupportedImageError as exc:

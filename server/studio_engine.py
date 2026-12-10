@@ -685,6 +685,17 @@ def process_batch_compose(
     for im in loaded:
         im.close()
 
+    verification = verify_output_file(
+        output_path,
+        {
+            "mode": "compose",
+            "expectedFormat": fmt,
+            "expectedWidth": out_w if fmt != "pdf" else None,
+            "expectedHeight": out_h if fmt != "pdf" else None,
+            "stripMetadata": True,
+        },
+    )
+
     return {
         "conversionId": conversion_id,
         "outputName": output_name,
@@ -698,6 +709,8 @@ def process_batch_compose(
         "count": len(source_entries),
         "mode": mode,
         "durationMs": max(1, int((time.perf_counter() - started) * 1000)),
+        "sha256": verification["sha256"],
+        "verification": verification,
         "downloadUrl": f"/api/outputs/{conversion_id}/download",
         "previewUrl": f"/api/outputs/{conversion_id}/preview",
     }

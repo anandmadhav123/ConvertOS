@@ -17,7 +17,8 @@
     .an-title-group h1 { margin: 0 0 4px; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
     .an-title-group p { margin: 0; font-size: 13.5px; color: var(--text-secondary); }
     .an-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .an-kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .an-kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .an-quality-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 20px; }
     .an-kpi { padding: 16px 18px; border-radius: var(--radius-lg); background: var(--bg-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-sm); }
     .an-kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.045em; color: var(--text-tertiary); margin-bottom: 6px; }
     .an-kpi-val { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
@@ -44,8 +45,8 @@
     .an-trend-bar { width: 100%; max-width: 28px; border-radius: 6px 6px 2px 2px; background: var(--accent); min-height: 4px; transition: height 0.3s ease; }
     .an-trend-lbl { font-size: 10px; color: var(--text-tertiary); white-space: nowrap; }
     .an-empty { font-size: 13px; color: var(--text-secondary); padding: 12px 0; }
-    @media (max-width: 1024px) { .an-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .an-grid-2 { grid-template-columns: 1fr; } }
-    @media (max-width: 600px) { .an-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 1024px) { .an-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .an-quality-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .an-grid-2 { grid-template-columns: 1fr; } }
+    @media (max-width: 600px) { .an-kpi-grid, .an-quality-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   </style>
 </head>
 <body>
@@ -114,6 +115,7 @@
       </div>
 
       <div class="an-kpi-grid" id="kpiGrid"></div>
+      <div class="an-kpi-grid an-quality-grid" id="qualityGrid"></div>
 
       <div class="an-grid-2">
         <div class="an-card">

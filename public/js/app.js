@@ -9,6 +9,7 @@ import { PassportStudioController } from './passport.js';
 import { StudioEditorController } from './studio.js';
 import { trackEvent } from './tracker.js';
 import { MAX_UPLOAD_BYTES, ResumableUploadManager, formatBytes } from './uploader.js';
+import { VerifyPhotoController } from './verify_mode.js';
 
 const SAMPLE_VARIANTS = ['aurora', 'sunset', 'studio'];
 
@@ -35,9 +36,11 @@ const els = {
   workspace: document.getElementById('workspace'),
   studioWorkspace: document.getElementById('studioWorkspace'),
   passportWorkspace: document.getElementById('passportWorkspace'),
+  verifyWorkspace: document.getElementById('verifyWorkspace'),
   modeConverterBtn: document.getElementById('modeConverterBtn'),
   modeStudioBtn: document.getElementById('modeStudioBtn'),
   modePassportBtn: document.getElementById('modePassportBtn'),
+  modeVerifyBtn: document.getElementById('modeVerifyBtn'),
   dropzone: document.getElementById('dropzone'),
   composeBar: document.getElementById('composeBar'),
   composeHint: document.getElementById('composeHint'),
@@ -77,6 +80,7 @@ const compareModal = new CompareModal();
 let inspector = null;
 let studioEditor = null;
 let passportStudio = null;
+let verifyStudio = null;
 let demoController = null;
 let lastComposeResult = null;
 
@@ -88,6 +92,7 @@ const uploader = new ResumableUploadManager({
     updateGlobalUI();
     if (studioEditor) studioEditor.syncQueue();
     if (passportStudio) passportStudio.syncQueue();
+    if (verifyStudio) verifyStudio.syncQueue();
   },
   onUploaded: (item) => {
     // Replace local blob preview with server preview if original wasn't browser-renderable (e.g. HEIC/TIFF)
@@ -97,6 +102,7 @@ const uploader = new ResumableUploadManager({
     }
     if (studioEditor) studioEditor.syncQueue();
     if (passportStudio) passportStudio.syncQueue();
+    if (verifyStudio) verifyStudio.syncQueue();
     if (state.mode === 'converter' && state.workflow.autoConvert) {
       convertSingleItem(item);
     }
@@ -219,6 +225,10 @@ function addFiles(fileList) {
     passportStudio.selectedItemId = state.items[state.items.length - 1].id;
     passportStudio.syncQueue();
   }
+  if (verifyStudio && state.items.length > 0) {
+    verifyStudio.selectedItemId = state.items[state.items.length - 1].id;
+    verifyStudio.syncQueue();
+  }
   updateGlobalUI();
 }
 
@@ -275,29 +285,33 @@ function resolveDomainDefaultMode() {
 function resolveInitialMode() {
   const params = new URLSearchParams(window.location.search);
   const qMode = (params.get('mode') || '').toLowerCase();
-  if (['converter', 'studio', 'passport'].includes(qMode)) return qMode;
+  if (['converter', 'studio', 'passport', 'verify'].includes(qMode)) return qMode;
 
   const p = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
   if (p === '/passport') return 'passport';
   if (p === '/studio') return 'studio';
   if (p === '/converter') return 'converter';
+  if (p === '/verify') return 'verify';
 
   return resolveDomainDefaultMode();
 }
 
 function setMode(mode, { updateUrl = true, trackTab = true } = {}) {
-  state.mode = ['converter', 'studio', 'passport'].includes(mode) ? mode : 'converter';
+  state.mode = ['converter', 'studio', 'passport', 'verify'].includes(mode) ? mode : 'converter';
   const isConverter = state.mode === 'converter';
   const isStudio = state.mode === 'studio';
   const isPassport = state.mode === 'passport';
+  const isVerify = state.mode === 'verify';
 
   els.modeConverterBtn.classList.toggle('active', isConverter);
   els.modeStudioBtn.classList.toggle('active', isStudio);
   els.modePassportBtn.classList.toggle('active', isPassport);
+  els.modeVerifyBtn.classList.toggle('active', isVerify);
 
   els.workspace.classList.toggle('hidden', !isConverter);
   els.studioWorkspace.classList.toggle('hidden', !isStudio);
   els.passportWorkspace.classList.toggle('hidden', !isPassport);
+  els.verifyWorkspace.classList.toggle('hidden', !isVerify);
 
   if (isPassport) {
     els.heroTitle.innerHTML = 'Passport &amp; Visa Photos.<br class="mobile-br"/> Exact compliance.';
@@ -306,6 +320,13 @@ function setMode(mode, { updateUrl = true, trackTab = true } = {}) {
     if (passportStudio) {
       passportStudio.syncQueue();
       passportStudio.updateCropFrameGeometry();
+    }
+  } else if (isVerify) {
+    els.heroTitle.innerHTML = 'Verify any photo.<br class="mobile-br"/> Catch rejections early.';
+    els.heroSubtitle.textContent =
+      'Audit WhatsApp, camera, or exported photos for exact pixels, DPI, KB caps, format & EXIF privacy — then Auto-Fix in 1 click.';
+    if (verifyStudio) {
+      verifyStudio.syncQueue();
     }
   } else if (isStudio) {
     els.heroTitle.innerHTML = 'Studio Image Editor.<br class="mobile-br"/> Every essential tool.';
@@ -363,7 +384,8 @@ async function runBatchCompose(mode, options = {}) {
     lastComposeResult = data;
     downloader.cancel('compose-output');
     els.composeResultTitle.textContent = data.outputName;
-    els.composeResultMeta.textContent = `${data.count} images · ${data.width}×${data.height} · ${formatBytes(data.size)}`;
+    const vTxt = data.verification?.allPassed ? ` · ✓ Verified (ID ${data.verification.verificationId})` : '';
+    els.composeResultMeta.textContent = `${data.count} images · ${data.width}×${data.height} · ${formatBytes(data.size)}${vTxt}`;
     els.composeDownloadBtn.classList.remove('hidden');
     els.composePauseBtn.classList.add('hidden');
     els.composeResumeBtn.classList.add('hidden');
@@ -393,7 +415,7 @@ function renderComposeDownload(task) {
     els.composePauseBtn.classList.add('hidden');
     els.composeResumeBtn.classList.remove('hidden');
   } else if (task.status === 'completed') {
-    els.composeResultMeta.textContent = `Downloaded · ${formatBytes(task.totalBytes)}`;
+    els.composeResultMeta.textContent = `${task.integrityMatch ? '✓ Downloaded & Byte-Verified' : 'Downloaded'} · ${formatBytes(task.totalBytes)}`;
     els.composeDownloadBtn.classList.remove('hidden');
     els.composePauseBtn.classList.add('hidden');
     els.composeResumeBtn.classList.add('hidden');
@@ -526,6 +548,7 @@ function removeItem(item) {
   updateGlobalUI();
   if (studioEditor) studioEditor.syncQueue();
   if (passportStudio) passportStudio.syncQueue();
+  if (verifyStudio) verifyStudio.syncQueue();
 }
 
 function clearAllItems() {
@@ -899,6 +922,7 @@ function bindGlobalEvents() {
   els.modeConverterBtn.addEventListener('click', () => setMode('converter'));
   els.modeStudioBtn.addEventListener('click', () => setMode('studio'));
   els.modePassportBtn.addEventListener('click', () => setMode('passport'));
+  els.modeVerifyBtn.addEventListener('click', () => setMode('verify'));
 
   // Multi-image composer actions
   els.composePdfBtn.addEventListener('click', () => runBatchCompose('merge-pdf', { dpi: 150 }));
@@ -912,6 +936,7 @@ function bindGlobalEvents() {
       filename: lastComposeResult.outputName,
       mimeType: lastComposeResult.mimeType,
       totalBytes: lastComposeResult.size,
+      expectedSha256: lastComposeResult.sha256 || lastComposeResult.verification?.sha256 || '',
     });
   });
   els.composePauseBtn.addEventListener('click', () => downloader.pause('compose-output'));
@@ -1076,6 +1101,21 @@ async function bootstrap() {
       onLoadPortraitSample: () => loadPortraitSample(),
       uploader,
       downloader,
+      showToast,
+    });
+
+    verifyStudio = new VerifyPhotoController({
+      countries: passportData.countries || [],
+      getItems: () => state.items,
+      onAddFiles: (files) => addFiles(files),
+      onAutoFix: ({ countryCode, specId }) => {
+        setMode('passport');
+        if (passportStudio) {
+          passportStudio.selectCountry(countryCode);
+          passportStudio.selectSpec(specId);
+        }
+        showToast('Align your face inside the guide and click Generate Compliant Photo');
+      },
       showToast,
     });
 
