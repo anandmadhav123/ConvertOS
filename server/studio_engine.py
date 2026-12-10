@@ -603,7 +603,7 @@ def process_batch_compose(
 
     if mode == "merge-pdf":
         pages = [flatten_alpha(im, "#FFFFFF") for im in loaded]
-        output_name = f"ConvertOS-Merged-{len(pages)}-Pages.pdf"
+        output_name = f"VisaPassportImage-Merged-{len(pages)}-Pages.pdf"
         output_path = out_dir / output_name
         dpi = int(options.get("dpi", 150))
         pages[0].save(
@@ -629,7 +629,7 @@ def process_batch_compose(
             .quantize(colors=256, method=Image.Quantize.MEDIANCUT)
             for im in loaded
         ]
-        output_name = f"ConvertOS-Animation-{len(frames)}f.gif"
+        output_name = f"VisaPassportImage-Animation-{len(frames)}f.gif"
         output_path = out_dir / output_name
         frames[0].save(
             output_path,
@@ -672,7 +672,7 @@ def process_batch_compose(
             y = pad + r * (cell + gap)
             canvas.paste(tile, (x, y))
 
-        output_name = f"ConvertOS-Collage-{layout}-{n}.jpg"
+        output_name = f"VisaPassportImage-Collage-{layout}-{n}.jpg"
         output_path = out_dir / output_name
         canvas.save(output_path, format="JPEG", quality=92, progressive=True, optimize=True)
         preview_path = output_path

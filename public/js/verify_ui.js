@@ -11,7 +11,7 @@ function el(tag, className, text) {
   return n;
 }
 
-export function renderVerificationCertificate(container, v, { showDisclaimer = true, title = 'Verified Output Certificate', filenameBase = 'convertos' } = {}) {
+export function renderVerificationCertificate(container, v, { showDisclaimer = true, title = 'Verified Output Certificate', filenameBase = 'visapassportimage' } = {}) {
   if (!container) return;
   container.innerHTML = '';
   if (!v || !Array.isArray(v.checks)) return;

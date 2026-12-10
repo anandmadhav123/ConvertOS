@@ -721,7 +721,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK,
                 csv_text.encode("utf-8"),
                 content_type="text/csv; charset=utf-8",
-                download_name=f"convertos-analytics-{days}d.csv",
+                download_name=f"visapassportimage-analytics-{days}d.csv",
             )
             return
 
@@ -1567,7 +1567,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     buf.getvalue(),
                     content_type="application/zip",
-                    download_name="ConvertOS-Batch.zip",
+                    download_name="VisaPassportImage-Batch.zip",
                 )
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

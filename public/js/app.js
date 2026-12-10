@@ -156,7 +156,7 @@ function showToast(message) {
    Theme Management (Apple Light / Dark Appearance)
    ========================================================================== */
 function initTheme() {
-  const saved = localStorage.getItem('convertos-theme');
+  const saved = localStorage.getItem('visapassportimage-theme') || localStorage.getItem('convertos-theme');
   const preferred =
     saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme', preferred);
@@ -165,7 +165,7 @@ function initTheme() {
     const cur = document.documentElement.getAttribute('data-theme');
     const next = cur === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('convertos-theme', next);
+    localStorage.setItem('visapassportimage-theme', next);
   });
 }
 
@@ -520,7 +520,7 @@ async function downloadAllZip() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ConvertOS-${state.options.format.toUpperCase()}-${converted.length}.zip`;
+    a.download = `VisaPassportImage-${state.options.format.toUpperCase()}-${converted.length}.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1061,7 +1061,7 @@ async function bootstrap() {
     state.options = { ...config.defaultOptions };
 
     if (health.heicSupported) {
-      els.engineBadge.textContent = 'Apple Studio';
+      els.engineBadge.textContent = 'Biometric Studio';
     }
 
     inspector = new InspectorController({
@@ -1136,7 +1136,7 @@ async function bootstrap() {
     trackEvent('section_view', { section: state.mode, operation: 'initial_view' });
   } catch (err) {
     console.error('Bootstrap error:', err);
-    showToast('Could not connect to ConvertOS backend.');
+    showToast('Could not connect to VisaPassportImage server.');
   }
 }
 

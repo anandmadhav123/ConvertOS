@@ -58,7 +58,7 @@ const EXPLORER_SPECS = [
     sheetCols: 4,
     sheetRows: 2,
     portal: 'NSDL / UPSC / SSC Strict',
-    tip: 'ConvertOS automatically compresses output under 50 KB while preserving facial sharpness.',
+    tip: 'VisaPassportImage automatically compresses output under 50 KB while preserving facial sharpness.',
   },
   {
     id: 'uk-passport-visa',

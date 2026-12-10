@@ -196,6 +196,8 @@ button, a, [role="button"], input, select {
   align-items: center;
   gap: 10px;
   user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .brand-icon {
@@ -2416,6 +2418,10 @@ button, a, [role="button"], input, select {
    Responsive Design
    ========================================================================== */
 @media (max-width: 960px) {
+  .brand-tag {
+    display: none;
+  }
+
   .workspace {
     grid-template-columns: 1fr;
   }

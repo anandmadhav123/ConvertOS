@@ -2,7 +2,7 @@
  * ConvertOS Protected Operator Analytics Dashboard
  */
 
-const TOKEN_KEY = 'convertos-metrics-token';
+const TOKEN_KEY = 'visapassportimage-metrics-token';
 
 const els = {
   themeBtn: document.getElementById('themeToggleBtn'),
@@ -29,17 +29,17 @@ const els = {
 };
 
 let activeDays = 30;
-let activeToken = sessionStorage.getItem(TOKEN_KEY) || '';
+let activeToken = sessionStorage.getItem(TOKEN_KEY) || sessionStorage.getItem('convertos-metrics-token') || '';
 
 function initTheme() {
-  const saved = localStorage.getItem('convertos-theme');
+  const saved = localStorage.getItem('visapassportimage-theme') || localStorage.getItem('convertos-theme');
   const preferred =
     saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme', preferred);
   els.themeBtn.addEventListener('click', () => {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('convertos-theme', next);
+    localStorage.setItem('visapassportimage-theme', next);
   });
 }
 
@@ -331,7 +331,7 @@ async function exportCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `convertos-analytics-${activeDays}d.csv`;
+  a.download = `visapassportimage-analytics-${activeDays}d.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
