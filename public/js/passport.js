@@ -4,6 +4,7 @@
  * and strict portal size/dimension compliance generation.
  */
 import { formatBytes } from './uploader.js';
+import { renderVerificationCertificate } from './verify_ui.js';
 
 export class PassportStudioController {
   constructor({ countries, getItems, onAddFiles, onLoadPortraitSample, uploader, downloader, showToast }) {
@@ -227,6 +228,7 @@ export class PassportStudioController {
         filename: this.lastResult.outputName,
         mimeType: this.lastResult.mimeType || 'image/jpeg',
         totalBytes: this.lastResult.size,
+        expectedSha256: this.lastResult.sha256 || this.lastResult.verification?.sha256 || '',
       });
     });
 
@@ -239,6 +241,7 @@ export class PassportStudioController {
         filename: sh.outputName,
         mimeType: sh.mimeType || 'image/jpeg',
         totalBytes: sh.size,
+        expectedSha256: sh.sha256 || sh.verification?.sha256 || '',
       });
     });
 
@@ -719,13 +722,20 @@ export class PassportStudioController {
     this.els.resultImg.src = data.previewUrl;
     this.els.resultTitle.textContent = `${data.spec.countryFlag} ${data.spec.title}`;
 
-    const maxStr = data.spec.maxKb >= 1024 ? `${(data.spec.maxKb / 1024).toFixed(0)} MB` : `${data.spec.maxKb} KB`;
-    this.els.complianceList.innerHTML = `
-      <div class="check-pill"><span class="check-icon">✓</span><span>${data.width} × ${data.height} px (${data.spec.physical})</span></div>
-      <div class="check-pill"><span class="check-icon">✓</span><span>${data.sizeKb} KB (Limit: ${data.spec.minKb} KB–${maxStr})</span></div>
-      <div class="check-pill"><span class="check-icon">✓</span><span>${data.format.toUpperCase()} · ${data.dpi} DPI</span></div>
-      <div class="check-pill"><span class="check-icon">✓</span><span>Auto Quality ${data.qualityUsed}% · ${data.durationMs} ms</span></div>
-    `;
+    if (data.verification) {
+      renderVerificationCertificate(this.els.complianceList, data.verification, {
+        title: 'Verified Output',
+        filenameBase: data.spec.id || 'passport-photo',
+      });
+    } else {
+      const maxStr = data.spec.maxKb >= 1024 ? `${(data.spec.maxKb / 1024).toFixed(0)} MB` : `${data.spec.maxKb} KB`;
+      this.els.complianceList.innerHTML = `
+        <div class="check-pill"><span class="check-icon">✓</span><span>${data.width} × ${data.height} px (${data.spec.physical})</span></div>
+        <div class="check-pill"><span class="check-icon">✓</span><span>${data.sizeKb} KB (Limit: ${data.spec.minKb} KB–${maxStr})</span></div>
+        <div class="check-pill"><span class="check-icon">✓</span><span>${data.format.toUpperCase()} · ${data.dpi} DPI</span></div>
+        <div class="check-pill"><span class="check-icon">✓</span><span>Auto Quality ${data.qualityUsed}% · ${data.durationMs} ms</span></div>
+      `;
+    }
 
     if (this.downloader) {
       this.downloader.cancel('passport-photo');
@@ -772,8 +782,12 @@ export class PassportStudioController {
       this.els.dlFill.style.width = '100%';
       this.els.dlFill.classList.add('done');
       this.els.dlStatus.classList.add('status-converted');
-      this.els.dlStatus.textContent = `Downloaded · ${task.filename}`;
-      this.els.dlDetail.textContent = formatBytes(task.totalBytes);
+      this.els.dlStatus.textContent = task.integrityMatch
+        ? `✓ Downloaded & Byte-Verified · ${task.filename}`
+        : `Downloaded · ${task.filename}`;
+      this.els.dlDetail.textContent = task.downloadedSha256
+        ? `${formatBytes(task.totalBytes)} · SHA-256 ${task.downloadedSha256.slice(0, 8)}`
+        : formatBytes(task.totalBytes);
       this.els.dlPauseBtn.classList.add('hidden');
       this.els.dlResumeBtn.classList.add('hidden');
     } else if (task.status === 'error') {

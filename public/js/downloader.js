@@ -41,7 +41,7 @@ export class ResumableDownloadManager {
     return Math.min(maxChunk, Math.max(minChunk, ideal));
   }
 
-  start(key, { url, filename, mimeType = 'application/octet-stream', totalBytes = 0 }) {
+  start(key, { url, filename, mimeType = 'application/octet-stream', totalBytes = 0, expectedSha256 = '' }) {
     const existing = this.tasks.get(key);
     if (existing && existing.status === 'paused' && existing.url === url) {
       this.resume(key);
@@ -67,6 +67,9 @@ export class ResumableDownloadManager {
       totalChunks: 1,
       completedChunks: 0,
       chunks: [],
+      expectedSha256: expectedSha256 || '',
+      downloadedSha256: '',
+      integrityMatch: null,
       speedBps: 0,
       status: 'downloading', // downloading | paused | completed | error
       paused: false,
@@ -214,8 +217,20 @@ export class ResumableDownloadManager {
 
       if (task.paused || task.cancelled) return;
 
-      // 3. Assemble chunks into final Blob & trigger browser file save
+      // 3. Assemble chunks into final Blob, verify SHA-256 integrity, & trigger browser file save
       const blob = new Blob(task.chunks, { type: task.mimeType });
+      if (task.expectedSha256 && window.crypto?.subtle) {
+        const ab = await blob.arrayBuffer();
+        const digest = await window.crypto.subtle.digest('SHA-256', ab);
+        const actualSha = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        task.downloadedSha256 = actualSha;
+        task.integrityMatch = actualSha === task.expectedSha256;
+        if (!task.integrityMatch) {
+          throw new Error('Download integrity mismatch — click Resume to re-fetch verified bytes.');
+        }
+      }
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;

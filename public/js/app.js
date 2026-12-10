@@ -689,11 +689,14 @@ function renderItemRow(item) {
       fill.style.width = '100%';
       fill.classList.add('done');
       statusText.classList.add('status-converted');
+      const vBadge = item.result.verification?.allPassed ? '✓ Verified · ' : '';
       statusText.textContent =
         dlTask && dlTask.status === 'completed'
-          ? `Downloaded · ${item.result.width}×${item.result.height}`
-          : `Converted · ${item.result.width}×${item.result.height}`;
-      detailText.textContent = `${item.result.durationMs} ms`;
+          ? `${dlTask.integrityMatch ? '✓ Downloaded & Byte-Verified' : 'Downloaded'} · ${item.result.width}×${item.result.height}`
+          : `${vBadge}Converted · ${item.result.width}×${item.result.height}`;
+      detailText.textContent = item.result.verification?.verificationId
+        ? `${item.result.durationMs} ms · ID ${item.result.verification.verificationId}`
+        : `${item.result.durationMs} ms`;
     }
   } else if (item.status === 'error') {
     fill.style.width = `${Math.max(12, uploadPct)}%`;
@@ -744,6 +747,7 @@ function renderItemRow(item) {
           filename: item.result.outputName,
           mimeType: item.result.mimeType,
           totalBytes: item.result.size,
+          expectedSha256: item.result.sha256 || item.result.verification?.sha256 || '',
         });
       });
       actions.append(cmpBtn, saveBtn);

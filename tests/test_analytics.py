@@ -110,12 +110,32 @@ def main() -> None:
             req(base, "PUT", f"/api/uploads/{uid1}/chunks/0", png_bytes, {"Content-Type": "application/octet-stream", "Cookie": cookie1})
             req(base, "POST", f"/api/uploads/{uid1}/complete", {}, {"Cookie": cookie1})
             _, cr1, _ = req(base, "POST", "/api/convert", {"uploadId": uid1, "options": {"format": "webp"}}, {"Cookie": cookie1})
-            cid1 = json.loads(cr1)["conversionId"]
-            req(base, "POST", "/api/passport/process", {
+            cr1_data = json.loads(cr1)
+            cid1 = cr1_data["conversionId"]
+            assert cr1_data["verification"]["allPassed"] is True
+            assert cr1_data["sha256"] == cr1_data["verification"]["sha256"]
+
+            _, pr1, _ = req(base, "POST", "/api/passport/process", {
                 "uploadId": uid1, "specId": "us-passport-visa",
                 "crop": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8}, "options": {}
             }, {"Cookie": cookie1})
-            req(base, "GET", f"/api/outputs/{cid1}/download", headers={"Cookie": cookie1})
+            pr1_data = json.loads(pr1)
+            assert pr1_data["verification"]["allPassed"] is True
+            assert pr1_data["compliance"]["dimensionsOk"] is True
+            assert pr1_data["compliance"]["dpiOk"] is True
+            assert pr1_data["compliance"]["privacyOk"] is True
+            # Verify WhatsApp-like smaller 320x320 crop produces soft advisory WITHOUT failing allPassed!
+            _, pr_wa, _ = req(base, "POST", "/api/passport/process", {
+                "uploadId": uid1, "specId": "us-passport-visa",
+                "crop": {"x": 0.25, "y": 0.25, "width": 0.5, "height": 0.5}, "options": {}
+            }, {"Cookie": cookie1})
+            pr_wa_data = json.loads(pr_wa)
+            assert pr_wa_data["verification"]["allPassed"] is True
+            assert len(pr_wa_data["verification"]["advisories"]) >= 1
+
+            import hashlib
+            st_dl, dl_bytes, _ = req(base, "GET", f"/api/outputs/{cid1}/download", headers={"Cookie": cookie1})
+            assert st_dl == 200 and hashlib.sha256(dl_bytes).hexdigest() == cr1_data["sha256"]
 
             # User 2: Visits portal, switches to Studio Editor, processes Vivid + Blur
             st, _, hdrs2 = req(base, "GET", "/")
@@ -172,7 +192,7 @@ def main() -> None:
 
             op_map = {o["eventType"]: o for o in summary["operations"]}
             assert op_map["convert"]["count"] == 1 and op_map["convert"]["uniqueUsers"] == 1
-            assert op_map["passport_process"]["count"] == 1 and op_map["passport_process"]["uniqueUsers"] == 1
+            assert op_map["passport_process"]["count"] == 2 and op_map["passport_process"]["uniqueUsers"] == 1
             assert op_map["studio_process"]["count"] == 1 and op_map["studio_process"]["uniqueUsers"] == 1
             assert op_map["upload_complete"]["count"] == 2 and op_map["upload_complete"]["uniqueUsers"] == 2
             assert op_map["download_start"]["count"] == 1

@@ -7,6 +7,7 @@
  */
 import { trackEvent } from './tracker.js';
 import { formatBytes } from './uploader.js';
+import { renderVerificationCertificate } from './verify_ui.js';
 
 const ASPECT_PRESETS = [
   { id: 'original', label: 'Original', ratio: null },
@@ -321,6 +322,7 @@ export class StudioEditorController {
         filename: this.lastResult.outputName,
         mimeType: this.lastResult.mimeType || 'image/png',
         totalBytes: this.lastResult.size,
+        expectedSha256: this.lastResult.sha256 || this.lastResult.verification?.sha256 || '',
       });
     });
 
@@ -1273,11 +1275,19 @@ export class StudioEditorController {
   _renderResult(data) {
     this.els.resultImg.src = data.previewUrl;
     this.els.resultTitle.textContent = data.outputName;
-    this.els.resultStats.innerHTML = `
-      <div class="check-pill"><span class="check-icon">✓</span><span>${data.width} × ${data.height} px</span></div>
-      <div class="check-pill"><span class="check-icon">✓</span><span>${formatBytes(data.size)} · ${data.format.toUpperCase()}</span></div>
-      <div class="check-pill"><span class="check-icon">✓</span><span>Rendered in ${data.durationMs} ms</span></div>
-    `;
+    if (data.verification) {
+      renderVerificationCertificate(this.els.resultStats, data.verification, {
+        showDisclaimer: false,
+        title: 'Verified Studio Export',
+        filenameBase: 'studio-export',
+      });
+    } else {
+      this.els.resultStats.innerHTML = `
+        <div class="check-pill"><span class="check-icon">✓</span><span>${data.width} × ${data.height} px</span></div>
+        <div class="check-pill"><span class="check-icon">✓</span><span>${formatBytes(data.size)} · ${data.format.toUpperCase()}</span></div>
+        <div class="check-pill"><span class="check-icon">✓</span><span>Rendered in ${data.durationMs} ms</span></div>
+      `;
+    }
     this.downloader?.cancel('studio-output');
     this.els.dlProgress.classList.add('hidden');
     this.els.resultCard.classList.remove('hidden');
@@ -1310,8 +1320,12 @@ export class StudioEditorController {
       this.els.dlFill.style.width = '100%';
       this.els.dlFill.classList.add('done');
       this.els.dlStatus.classList.add('status-converted');
-      this.els.dlStatus.textContent = `Downloaded · ${task.filename}`;
-      this.els.dlDetail.textContent = formatBytes(task.totalBytes);
+      this.els.dlStatus.textContent = task.integrityMatch
+        ? `✓ Downloaded & Byte-Verified · ${task.filename}`
+        : `Downloaded · ${task.filename}`;
+      this.els.dlDetail.textContent = task.downloadedSha256
+        ? `${formatBytes(task.totalBytes)} · SHA-256 ${task.downloadedSha256.slice(0, 8)}`
+        : formatBytes(task.totalBytes);
       this.els.dlPauseBtn.classList.add('hidden');
       this.els.dlResumeBtn.classList.add('hidden');
     }

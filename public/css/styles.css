@@ -3058,3 +3058,134 @@ button, a, [role="button"], input, select {
     width: auto;
   }
 }
+
+/* ==========================================================================
+   Verified Output Certificate (Requested vs Delivered)
+   ========================================================================== */
+.verify-cert-box {
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  border: 1px solid var(--border-hairline);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.verify-cert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.verify-badge-pass {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--green-bright);
+  letter-spacing: -0.01em;
+}
+
+.verify-badge-warn {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--orange-bright);
+}
+
+.verify-receipt-btn {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface-solid);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.verify-receipt-btn:hover {
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+
+.verify-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-table th {
+  text-align: left;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  padding: 3px 4px 5px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.verify-table td {
+  padding: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.verify-table tr:last-child td {
+  border-bottom: none;
+}
+
+.verify-col-param {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.verify-col-req {
+  color: var(--text-secondary);
+}
+
+.verify-col-ok {
+  color: var(--green-bright);
+  font-weight: 600;
+}
+
+.verify-col-fail {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.verify-advisory {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 159, 10, 0.11);
+  border: 1px solid rgba(255, 159, 10, 0.28);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.verify-adv-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--orange-bright);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.verify-disclaimer {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}

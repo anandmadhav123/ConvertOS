@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from converter import flatten_alpha, hex_to_rgb, open_any_image, sanitize_base_name
 from passport_specs import PASSPORT_SPEC_MAP
+from verifier import verify_output_file
 
 
 def _encode_jpeg_bytes(
@@ -257,7 +258,24 @@ def process_passport_photo(
     size_kb = round(size_bytes / 1024, 1)
     min_kb = int(spec["minKb"])
     max_kb = int(spec["maxKb"])
-    within_size = (size_bytes >= min_kb * 1024 * 0.98) and (size_bytes <= max_kb * 1024)
+
+    verification = verify_output_file(
+        output_path,
+        {
+            "mode": "passport",
+            "expectedFormat": "jpeg",
+            "expectedWidth": target_w,
+            "expectedHeight": target_h,
+            "minKb": min_kb,
+            "maxKb": max_kb,
+            "expectedDpi": dpi,
+            "expectedColorMode": "RGB",
+            "stripMetadata": True,
+            "sourceCropSize": (right - left, bottom - top),
+            "checkBackdrop": True,
+        },
+    )
+    check_map = {c["key"]: bool(c["passed"]) for c in verification["checks"]}
 
     result: Dict[str, Any] = {
         "conversionId": conversion_id,
@@ -275,6 +293,8 @@ def process_passport_photo(
         "durationMs": max(1, int((time.perf_counter() - started) * 1000)),
         "downloadUrl": f"/api/outputs/{conversion_id}/download",
         "previewUrl": f"/api/outputs/{conversion_id}/preview",
+        "sha256": verification["sha256"],
+        "verification": verification,
         "spec": {
             "id": spec["id"],
             "title": spec["title"],
@@ -286,10 +306,12 @@ def process_passport_photo(
             "maxKb": max_kb,
         },
         "compliance": {
-            "dimensionsOk": True,
-            "sizeOk": within_size,
-            "formatOk": True,
-            "dpiOk": True,
+            "dimensionsOk": check_map.get("dimensions", False),
+            "sizeOk": check_map.get("fileSize", False),
+            "formatOk": check_map.get("format", False),
+            "dpiOk": check_map.get("dpi", False),
+            "colorModeOk": check_map.get("colorMode", False),
+            "privacyOk": check_map.get("privacy", False),
         },
         "printSheet": None,
     }
@@ -303,6 +325,18 @@ def process_passport_photo(
         sheet_path = sheet_dir / sheet_name
         sheet_bytes = build_print_sheet_4x6(resized, dpi=dpi)
         sheet_path.write_bytes(sheet_bytes)
+        sheet_verification = verify_output_file(
+            sheet_path,
+            {
+                "mode": "passport_sheet",
+                "expectedFormat": "jpeg",
+                "expectedWidth": 1800,
+                "expectedHeight": 1200,
+                "expectedDpi": 300,
+                "expectedColorMode": "RGB",
+                "stripMetadata": True,
+            },
+        )
         result["printSheet"] = {
             "conversionId": sheet_id,
             "outputName": sheet_name,
@@ -313,6 +347,8 @@ def process_passport_photo(
             "size": len(sheet_bytes),
             "width": 1800,
             "height": 1200,
+            "sha256": sheet_verification["sha256"],
+            "verification": sheet_verification,
             "downloadUrl": f"/api/outputs/{sheet_id}/download",
             "previewUrl": f"/api/outputs/{sheet_id}/preview",
         }

@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps, features
 
 from formats import DEFAULT_OPTIONS, FORMAT_MAP, RESOLUTION_MAP
 from security import validate_image_magic_bytes
+from verifier import verify_output_file
 
 # Pillow parses untrusted uploads. Refuse to run on releases with known decoder advisories (11.3.0 had 24,
 # including PSD/TIFF/BMP-RLE/JPEG 2000 memory-safety bugs) -- see requirements.txt.
@@ -701,6 +702,19 @@ def convert_image(
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
     file_size = os.path.getsize(output_path)
 
+    verification = verify_output_file(
+        output_path,
+        {
+            "mode": "converter",
+            "expectedFormat": fmt,
+            "expectedWidth": img.width if fmt != "ico" else None,
+            "expectedHeight": img.height if fmt != "ico" else None,
+            "targetSizeKb": target_kb,
+            "expectedDpi": dpi_val if (dpi_val > 0 and fmt in ("jpeg", "png", "tiff", "bmp")) else 0,
+            "stripMetadata": not bool(opts.get("keepMetadata", False)),
+        },
+    )
+
     return {
         "conversionId": conversion_id,
         "outputName": output_name,
@@ -712,6 +726,8 @@ def convert_image(
         "width": img.width,
         "height": img.height,
         "durationMs": duration_ms,
+        "sha256": verification["sha256"],
+        "verification": verification,
         "downloadUrl": f"/api/outputs/{conversion_id}/download",
         "previewUrl": f"/api/outputs/{conversion_id}/preview",
     }

@@ -22,6 +22,7 @@ from PIL import ExifTags, Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from converter import ensure_pixel_budget, flatten_alpha, hex_to_rgb, open_any_image, sanitize_base_name
 from formats import FORMAT_MAP
+from verifier import verify_output_file
 
 MAX_BORDER_PX = 1000
 
@@ -544,6 +545,17 @@ def process_studio_edit(
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
     size_bytes = os.path.getsize(output_path)
 
+    verification = verify_output_file(
+        output_path,
+        {
+            "mode": "studio",
+            "expectedFormat": out_fmt,
+            "expectedWidth": img.width,
+            "expectedHeight": img.height,
+            "stripMetadata": True,
+        },
+    )
+
     return {
         "conversionId": conversion_id,
         "outputName": output_name,
@@ -555,6 +567,8 @@ def process_studio_edit(
         "width": img.width,
         "height": img.height,
         "durationMs": duration_ms,
+        "sha256": verification["sha256"],
+        "verification": verification,
         "downloadUrl": f"/api/outputs/{conversion_id}/download",
         "previewUrl": f"/api/outputs/{conversion_id}/preview",
     }
