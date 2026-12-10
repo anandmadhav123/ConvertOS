@@ -2,6 +2,7 @@
  * ConvertOS Main Portal Controller
  */
 import { CompareModal } from './compare.js';
+import { InteractiveDemoController } from './demo.js';
 import { ResumableDownloadManager } from './downloader.js';
 import { InspectorController } from './inspector.js';
 import { PassportStudioController } from './passport.js';
@@ -76,6 +77,7 @@ const compareModal = new CompareModal();
 let inspector = null;
 let studioEditor = null;
 let passportStudio = null;
+let demoController = null;
 let lastComposeResult = null;
 
 const uploader = new ResumableUploadManager({
@@ -1070,6 +1072,18 @@ async function bootstrap() {
       onLoadPortraitSample: () => loadPortraitSample(),
       uploader,
       downloader,
+      showToast,
+    });
+
+    demoController = new InteractiveDemoController({
+      setMode: (m) => setMode(m),
+      getPassportStudio: () => passportStudio,
+      onEnsureSamplePortrait: async () => {
+        if (state.items.length === 0) {
+          await loadPortraitSample();
+          await new Promise((r) => setTimeout(r, 220));
+        }
+      },
       showToast,
     });
 

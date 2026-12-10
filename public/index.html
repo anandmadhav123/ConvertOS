@@ -134,6 +134,11 @@
           <span id="topQueuePillText">0 images</span>
         </div>
 
+        <button class="icon-pill-btn demo-trigger-pill" id="interactiveDemoBtn" type="button" title="Watch an interactive step-by-step portal walkthrough">
+          <svg class="ico-sm" viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3.3a.8.8 0 0 1 1.2-.68l7.5 4.7a.8.8 0 0 1 0 1.36l-7.5 4.7a.8.8 0 0 1-1.2-.68V3.3Z"/></svg>
+          <span>Interactive Demo</span>
+        </button>
+
         <button class="icon-pill-btn" id="sampleBtn" type="button" title="Load a high-res Retina studio sample image">
           <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 3v2M10 15v2M3 10h2M15 10h2M5.05 5.05l1.4 1.4M13.55 13.55l1.4 1.4M14.95 5.05l-1.4 1.4M6.45 13.55l-1.4 1.4"/>
@@ -529,6 +534,10 @@
             <div class="dropzone-cta-row">
               <button class="btn btn-primary" id="passportChooseBtn" type="button">Choose Photo</button>
               <button class="btn btn-ghost sample-inline-btn" id="passportSampleBtn" type="button">Try Portrait Sample</button>
+              <button class="btn btn-ghost demo-inline-btn" id="passportDemoBtn" type="button">
+                <svg class="ico-sm" viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3.3a.8.8 0 0 1 1.2-.68l7.5 4.7a.8.8 0 0 1 0 1.36l-7.5 4.7a.8.8 0 0 1-1.2-.68V3.3Z"/></svg>
+                <span>See 30s Demo</span>
+              </button>
             </div>
           </div>
         </div>
@@ -767,6 +776,158 @@
   <!-- Optional Non-Intrusive Below-the-Fold AdSense Unit (only rendered when configured) -->
   <!--ADSENSE_BANNER_SLOT-->
 
+  <!-- Interactive Photo Capture Guide & Biometric Dimension Explorer -->
+  <section class="demo-guide-section" id="photoGuideSection" aria-label="Interactive Photo Capture &amp; Biometric Guide">
+    <div class="demo-guide-header">
+      <div>
+        <span class="demo-kicker">Interactive Photo Guide</span>
+        <h2>How to Shoot &amp; Format a Compliant Photo in 30 Seconds</h2>
+        <p>Preview official biometric ratios and learn the exact lighting, camera distance, and posture rules before uploading.</p>
+      </div>
+      <button class="btn btn-primary" id="guideStartDemoBtn" type="button">Launch 5-Step Live Tour</button>
+    </div>
+
+    <div class="demo-guide-grid">
+      <!-- Left: Interactive Biometric Dimension & 4x6 Print Explorer -->
+      <div class="demo-explorer-card">
+        <div class="demo-explorer-top">
+          <h3>Live Biometric &amp; Dimension Simulator</h3>
+          <span class="demo-portal-sub" id="demoSpecPortal">CEAC DS-160 / Travel.State.Gov</span>
+        </div>
+        <div class="demo-chip-row" id="demoExplorerChips"></div>
+
+        <div class="demo-stage-split">
+          <div class="demo-morph-wrap">
+            <div class="demo-morph-frame" id="demoMorphFrame">
+              <svg class="demo-morph-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="43" x2="100" y2="43" id="demoEyeLine" stroke="#34C759" stroke-width="1.3" stroke-dasharray="3 2" />
+                <ellipse cx="50" cy="47" rx="25" ry="31" id="demoHeadOval" fill="rgba(0, 122, 255, 0.08)" stroke="#007AFF" stroke-width="1.4" stroke-dasharray="3 2" />
+                <!-- Clean stylized bust silhouette -->
+                <circle cx="50" cy="45" r="14" fill="rgba(29,29,31,0.12)" />
+                <path d="M24 98 C24 72 76 72 76 98 Z" fill="rgba(0,113,227,0.16)" />
+              </svg>
+              <span class="demo-eye-tag">Eye-Line Zone</span>
+            </div>
+          </div>
+
+          <div class="demo-spec-meta">
+            <h4 id="demoSpecTitle">US Passport &amp; DS-160 Visa</h4>
+            <div class="demo-spec-badges" id="demoSpecBadges"></div>
+            <p class="demo-spec-tip" id="demoSpecTip"></p>
+
+            <div class="demo-sheet-box">
+              <span class="demo-sheet-label" id="demoPrintLabel">4×6" Sheet · 4 copies</span>
+              <div class="demo-print-grid" id="demoPrintGrid"></div>
+            </div>
+
+            <button class="pill-action pill-action-blue" id="demoExplorerUseBtn" type="button">Apply This Spec Now →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Visual Do vs Don't Camera & Biometric Shooting Cards -->
+      <div class="demo-rules-grid">
+        <article class="demo-rule-card">
+          <div class="demo-rule-visuals">
+            <div class="demo-shot demo-good">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(52,199,89,0.10)"/>
+                <circle cx="40" cy="28" r="12" fill="#34C759" fill-opacity="0.24" stroke="#34C759" stroke-width="1.6"/>
+                <path d="M20 62 C20 44 60 44 60 62" fill="#34C759" fill-opacity="0.18" stroke="#34C759" stroke-width="1.6"/>
+              </svg>
+              <span>✓ 4–5 ft Rear Cam</span>
+            </div>
+            <div class="demo-shot demo-bad">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(255,59,48,0.10)"/>
+                <circle cx="40" cy="31" r="22" fill="#FF3B30" fill-opacity="0.22" stroke="#FF3B30" stroke-width="1.6"/>
+              </svg>
+              <span>✕ Close-Up Selfie</span>
+            </div>
+          </div>
+          <h4>Camera Distance &amp; Eye-Level</h4>
+          <p>Stand 4–5 ft from a rear camera (or use 2× zoom) at eye level so wide-angle lenses don&rsquo;t distort nose/ears.</p>
+        </article>
+
+        <article class="demo-rule-card">
+          <div class="demo-rule-visuals">
+            <div class="demo-shot demo-good">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(52,199,89,0.10)"/>
+                <circle cx="14" cy="14" r="5" fill="#FFCC00"/>
+                <circle cx="42" cy="29" r="12" fill="#34C759" fill-opacity="0.24" stroke="#34C759" stroke-width="1.6"/>
+                <path d="M24 62 C24 46 60 46 60 62" fill="#34C759" fill-opacity="0.18" stroke="#34C759" stroke-width="1.6"/>
+              </svg>
+              <span>✓ Window + 2 ft Wall</span>
+            </div>
+            <div class="demo-shot demo-bad">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(255,59,48,0.10)"/>
+                <circle cx="46" cy="31" r="13" fill="rgba(0,0,0,0.22)"/>
+                <circle cx="38" cy="29" r="12" fill="#FF3B30" fill-opacity="0.22" stroke="#FF3B30" stroke-width="1.6"/>
+              </svg>
+              <span>✕ Harsh Wall Shadow</span>
+            </div>
+          </div>
+          <h4>Even Front Light, No Shadows</h4>
+          <p>Face a bright window and stand 2 feet in front of a light plain wall so no dark outline forms behind you.</p>
+        </article>
+
+        <article class="demo-rule-card">
+          <div class="demo-rule-visuals">
+            <div class="demo-shot demo-good">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(52,199,89,0.10)"/>
+                <circle cx="40" cy="29" r="12" fill="#34C759" fill-opacity="0.24" stroke="#34C759" stroke-width="1.6"/>
+                <line x1="34" y1="27" x2="37" y2="27" stroke="#34C759" stroke-width="1.8" stroke-linecap="round"/>
+                <line x1="43" y1="27" x2="46" y2="27" stroke="#34C759" stroke-width="1.8" stroke-linecap="round"/>
+                <line x1="36" y1="34" x2="44" y2="34" stroke="#34C759" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span>✓ Neutral &amp; Straight</span>
+            </div>
+            <div class="demo-shot demo-bad">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(255,59,48,0.10)"/>
+                <g transform="rotate(-14 40 30)">
+                  <circle cx="40" cy="29" r="12" fill="#FF3B30" fill-opacity="0.22" stroke="#FF3B30" stroke-width="1.6"/>
+                  <path d="M34 33 Q40 39 46 33" fill="none" stroke="#FF3B30" stroke-width="1.6" stroke-linecap="round"/>
+                </g>
+              </svg>
+              <span>✕ Tilted / Smiling</span>
+            </div>
+          </div>
+          <h4>Neutral Expression &amp; Ears Clear</h4>
+          <p>Look straight at the lens with mouth closed, neutral expression, and hair tucked behind both ears.</p>
+        </article>
+
+        <article class="demo-rule-card">
+          <div class="demo-rule-visuals">
+            <div class="demo-shot demo-good">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(52,199,89,0.10)"/>
+                <circle cx="40" cy="27" r="11" fill="#34C759" fill-opacity="0.24" stroke="#34C759" stroke-width="1.6"/>
+                <path d="M22 62 C22 44 58 44 58 62 Z" fill="#1D1D1F" fill-opacity="0.72"/>
+              </svg>
+              <span>✓ No Glasses · Contrast</span>
+            </div>
+            <div class="demo-shot demo-bad">
+              <svg viewBox="0 0 80 68" aria-hidden="true">
+                <rect width="80" height="68" rx="10" fill="rgba(255,59,48,0.10)"/>
+                <circle cx="40" cy="27" r="11" fill="#FF3B30" fill-opacity="0.2" stroke="#FF3B30" stroke-width="1.6"/>
+                <rect x="30" y="23" width="8" height="6" rx="2" fill="#fff" stroke="#FF3B30" stroke-width="1.4"/>
+                <rect x="42" y="23" width="8" height="6" rx="2" fill="#fff" stroke="#FF3B30" stroke-width="1.4"/>
+                <line x1="38" y1="26" x2="42" y2="26" stroke="#FF3B30" stroke-width="1.4"/>
+              </svg>
+              <span>✕ Glasses / White Top</span>
+            </div>
+          </div>
+          <h4>Remove Glasses &amp; Contrast Shirt</h4>
+          <p>Always remove glasses to avoid flash glare, and wear medium/dark casual clothing instead of pure white.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
   <!-- SEO Publisher Guide, Official Specifications & FAQ (Below Workspace Fold) -->
   <section class="seo-section" aria-label="Supported Specifications and FAQ">
     <div class="seo-grid">
@@ -825,6 +986,29 @@
       </nav>
     </footer>
   </section>
+
+  <!-- Floating Interactive 5-Step Guided Tour Card -->
+  <aside class="demo-popover hidden" id="demoPopover" role="dialog" aria-label="Interactive Portal Walkthrough">
+    <div class="demo-pop-progress">
+      <div class="demo-pop-fill" id="demoProgressFill"></div>
+    </div>
+    <div class="demo-pop-top">
+      <span class="demo-step-pill" id="demoStepPill">Step 1 of 5</span>
+      <button class="icon-circle-btn" id="demoCloseBtn" type="button" aria-label="Close Interactive Demo" style="width:28px;height:28px;">
+        <svg class="ico-sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+      </button>
+    </div>
+    <h3 class="demo-pop-title" id="demoStepTitle"></h3>
+    <p class="demo-pop-body" id="demoStepBody"></p>
+    <p class="demo-pop-hint" id="demoStepHint"></p>
+    <div class="demo-pop-actions">
+      <button class="pill-action" id="demoAutoBtn" type="button">Pause Auto</button>
+      <div style="display:flex;gap:8px;">
+        <button class="pill-action" id="demoPrevBtn" type="button">← Back</button>
+        <button class="btn btn-primary" id="demoNextBtn" type="button" style="height:34px;padding:0 16px;font-size:13px;">Next →</button>
+      </div>
+    </div>
+  </aside>
 
   <!-- Subtle Floating Toast -->
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
