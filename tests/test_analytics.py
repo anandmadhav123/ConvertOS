@@ -133,6 +133,20 @@ def main() -> None:
             assert pr_wa_data["verification"]["allPassed"] is True
             assert len(pr_wa_data["verification"]["advisories"]) >= 1
 
+            # Verify 1-click Passport Background Color replacement (#DCEBFF Light Blue)
+            _, pr_bg, _ = req(base, "POST", "/api/passport/process", {
+                "uploadId": uid1, "specId": "us-passport-visa",
+                "crop": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                "options": {"replaceBg": True, "backgroundColor": "#DCEBFF", "bgTolerance": 35}
+            }, {"Cookie": cookie1})
+            pr_bg_data = json.loads(pr_bg)
+            assert pr_bg_data["verification"]["allPassed"] is True
+            st_bg_dl, bg_dl_bytes, _ = req(base, "GET", pr_bg_data["downloadUrl"], headers={"Cookie": cookie1})
+            assert st_bg_dl == 200
+            bg_out_img = Image.open(io.BytesIO(bg_dl_bytes))
+            cr, cg, cb = bg_out_img.getpixel((2, 2))
+            assert cr > 195 and cg > 210 and cb > 235, f"Expected #DCEBFF corner pixel, got {(cr, cg, cb)}"
+
             import hashlib
             st_dl, dl_bytes, _ = req(base, "GET", f"/api/outputs/{cid1}/download", headers={"Cookie": cookie1})
             assert st_dl == 200 and hashlib.sha256(dl_bytes).hexdigest() == cr1_data["sha256"]
@@ -152,6 +166,9 @@ def main() -> None:
             req(base, "POST", f"/api/uploads/{uid2}/complete", {}, {"Cookie": cookie2})
             req(base, "POST", "/api/studio/process", {
                 "uploadId": uid2, "edit": {"filter": "vivid", "outputFormat": "png"}
+            }, {"Cookie": cookie2})
+            req(base, "POST", "/api/studio/process", {
+                "uploadId": uid2, "edit": {"removeBg": True, "bgReplace": "#FFE4B5", "bgTolerance": 32, "outputFormat": "png"}
             }, {"Cookie": cookie2})
 
             # Batch Compose verification + SHA-256 integrity
@@ -228,12 +245,12 @@ def main() -> None:
 
             op_map = {o["eventType"]: o for o in summary["operations"]}
             assert op_map["convert"]["count"] == 1 and op_map["convert"]["uniqueUsers"] == 1
-            assert op_map["passport_process"]["count"] == 2 and op_map["passport_process"]["uniqueUsers"] == 1
-            assert op_map["studio_process"]["count"] == 1 and op_map["studio_process"]["uniqueUsers"] == 1
+            assert op_map["passport_process"]["count"] == 3 and op_map["passport_process"]["uniqueUsers"] == 1
+            assert op_map["studio_process"]["count"] == 2 and op_map["studio_process"]["uniqueUsers"] == 1
             assert op_map["batch_compose"]["count"] == 1 and op_map["batch_compose"]["uniqueUsers"] == 1
             assert op_map["verify_photo"]["count"] == 2 and op_map["verify_photo"]["uniqueUsers"] == 1
             assert op_map["upload_complete"]["count"] == 2 and op_map["upload_complete"]["uniqueUsers"] == 2
-            assert op_map["download_start"]["count"] == 1
+            assert op_map["download_start"]["count"] == 2
 
             q_stats = summary.get("quality", {})
             assert q_stats.get("totalVerifiedOutputs", 0) >= 4, f"Expected >=4 verified outputs, got {q_stats}"
@@ -398,7 +415,7 @@ def main() -> None:
     # 5. Verify DOM IDs referenced in JS modules exist in corresponding HTML files
     idx_html = (root / "public/index.html").read_text(encoding="utf-8")
     an_html = (root / "public/analytics.html").read_text(encoding="utf-8")
-    for js_name, html_text in [("verify_mode.js", idx_html), ("analytics_dashboard.js", an_html)]:
+    for js_name, html_text in [("verify_mode.js", idx_html), ("passport.js", idx_html), ("analytics_dashboard.js", an_html)]:
         js_text = (root / "public/js" / js_name).read_text(encoding="utf-8")
         missing = [
             el_id for el_id in re.findall(r"getElementById\(['\"]([A-Za-z0-9_-]+)['\"]\)", js_text)

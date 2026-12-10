@@ -30,6 +30,8 @@ export class PassportStudioController {
     this.panY = 0;
     this.rotate = 0; // 0, 90, 180, 270
     this.straighten = 0; // -12 .. +12
+    this.bgMode = 'original'; // 'original' | '#RRGGBB'
+    this.bgTolerance = 32;
     this.dragging = false;
     this.dragStartX = 0;
     this.dragStartY = 0;
@@ -82,6 +84,13 @@ export class PassportStudioController {
       bgNote: document.getElementById('passportBgNote'),
       guideToggle: document.getElementById('passportGuideToggle'),
       enhanceToggle: document.getElementById('passportEnhanceToggle'),
+      bgModePill: document.getElementById('passportBgModePill'),
+      bgSwatches: document.getElementById('passportBgSwatches'),
+      bgCustomSwatch: document.getElementById('passportBgCustomSwatch'),
+      bgCustomInput: document.getElementById('passportBgCustomInput'),
+      bgTolWrap: document.getElementById('passportBgTolWrap'),
+      bgTolSlider: document.getElementById('passportBgTolSlider'),
+      bgTolVal: document.getElementById('passportBgTolVal'),
       printSheetToggle: document.getElementById('passportPrintSheetToggle'),
       generateBtn: document.getElementById('passportGenerateBtn'),
       generateLabel: document.getElementById('passportGenerateLabel'),
@@ -218,6 +227,26 @@ export class PassportStudioController {
       this.els.biometricOverlay.classList.toggle('hidden-guide', !this.els.guideToggle.checked);
     });
 
+    if (this.els.bgSwatches) {
+      this.els.bgSwatches.querySelectorAll('[data-bg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.setBackgroundMode(btn.dataset.bg || 'original', false);
+        });
+      });
+    }
+    if (this.els.bgCustomInput) {
+      this.els.bgCustomInput.addEventListener('input', () => {
+        this.setBackgroundMode(this.els.bgCustomInput.value, true);
+      });
+    }
+    if (this.els.bgTolSlider) {
+      this.els.bgTolSlider.addEventListener('input', () => {
+        this.bgTolerance = Math.max(14, Math.min(65, Number(this.els.bgTolSlider.value) || 32));
+        this.els.bgTolVal.textContent = String(this.bgTolerance);
+        this._updateSliderTracks();
+      });
+    }
+
     this.els.generateBtn.addEventListener('click', () => this.generateCompliantPhoto());
 
     this.els.downloadBtn.addEventListener('click', () => {
@@ -294,6 +323,43 @@ export class PassportStudioController {
     this.els.cropZoomSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${zPct}%, var(--bg-control) ${zPct}%, var(--bg-control) 100%)`;
     const tPct = ((this.straighten + 12) / 24) * 100;
     this.els.cropTiltSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${tPct}%, var(--bg-control) ${tPct}%, var(--bg-control) 100%)`;
+    if (this.els.bgTolSlider) {
+      const bPct = ((this.bgTolerance - 14) / (65 - 14)) * 100;
+      this.els.bgTolSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${bPct}%, var(--bg-control) ${bPct}%, var(--bg-control) 100%)`;
+    }
+  }
+
+  setBackgroundMode(val, isCustom = false) {
+    this.bgMode = val || 'original';
+    const isReplace = this.bgMode !== 'original';
+    const labels = {
+      original: 'Original',
+      '#FFFFFF': 'Pure White',
+      '#F4F4F0': 'Off-White',
+      '#E8ECEF': 'Light Grey',
+      '#DCEBFF': 'Light Blue',
+    };
+
+    if (this.els.bgSwatches) {
+      this.els.bgSwatches.querySelectorAll('[data-bg]').forEach((b) => {
+        b.classList.toggle('active', !isCustom && b.dataset.bg === this.bgMode);
+      });
+    }
+    if (this.els.bgCustomSwatch) {
+      this.els.bgCustomSwatch.classList.toggle('active', isCustom);
+      if (isCustom && isReplace) {
+        this.els.bgCustomSwatch.style.background = this.bgMode;
+      } else {
+        this.els.bgCustomSwatch.style.background = '';
+      }
+    }
+    if (this.els.bgModePill) {
+      this.els.bgModePill.textContent = isCustom ? this.bgMode.toUpperCase() : (labels[this.bgMode] || this.bgMode);
+    }
+    if (this.els.bgTolWrap) {
+      this.els.bgTolWrap.classList.toggle('hidden', !isReplace);
+    }
+    this._updateSliderTracks();
   }
 
   selectCountry(code) {
@@ -696,7 +762,9 @@ export class PassportStudioController {
             straighten: this.straighten,
             autoEnhance: this.els.enhanceToggle.checked,
             generatePrintSheet: this.els.printSheetToggle.checked,
-            backgroundColor: '#FFFFFF',
+            replaceBg: this.bgMode !== 'original',
+            bgTolerance: this.bgTolerance,
+            backgroundColor: this.bgMode !== 'original' ? this.bgMode : '#FFFFFF',
           },
         }),
       });

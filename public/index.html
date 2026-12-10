@@ -711,6 +711,30 @@
                 </span>
               </label>
 
+              <div class="param-group">
+                <div class="param-header">
+                  <span class="param-label">Background Color</span>
+                  <span class="param-value-pill" id="passportBgModePill">Original</span>
+                </div>
+                <div class="swatch-row" id="passportBgSwatches">
+                  <button class="swatch-btn swatch-btn-original active" type="button" data-bg="original" title="Keep Original Photo Background" aria-label="Keep original background"></button>
+                  <button class="swatch-btn" type="button" data-bg="#FFFFFF" style="background:#FFFFFF;" title="Pure White (#FFFFFF)" aria-label="Pure White background"></button>
+                  <button class="swatch-btn" type="button" data-bg="#F4F4F0" style="background:#F4F4F0;" title="Off-White / Cream (#F4F4F0)" aria-label="Off-White cream background"></button>
+                  <button class="swatch-btn" type="button" data-bg="#E8ECEF" style="background:#E8ECEF;" title="Light Grey (#E8ECEF)" aria-label="Light Grey background"></button>
+                  <button class="swatch-btn" type="button" data-bg="#DCEBFF" style="background:#DCEBFF;" title="Light Blue (#DCEBFF)" aria-label="Light Blue background"></button>
+                  <label class="swatch-btn swatch-btn-custom" id="passportBgCustomSwatch" title="Custom Background Color">
+                    <input type="color" id="passportBgCustomInput" value="#FFFFFF" aria-label="Custom background color" />
+                  </label>
+                </div>
+                <div class="hidden" id="passportBgTolWrap" style="margin-top:8px;">
+                  <div class="param-header">
+                    <span class="param-sub">Edge Tolerance (for uneven walls)</span>
+                    <span class="param-value-pill" id="passportBgTolVal">32</span>
+                  </div>
+                  <input type="range" class="apple-slider" id="passportBgTolSlider" min="14" max="65" step="1" value="32" />
+                </div>
+              </div>
+
               <label class="toggle-row">
                 <div class="toggle-copy">
                   <span class="param-label">4×6" Printable Sheet</span>

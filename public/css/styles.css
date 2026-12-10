@@ -1481,6 +1481,29 @@ button, a, [role="button"], input, select {
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+.swatch-btn-original {
+  position: relative;
+  background: linear-gradient(135deg, var(--bg-control) 46%, rgba(142, 142, 147, 0.45) 48%, rgba(142, 142, 147, 0.45) 52%, var(--bg-surface-solid) 54%);
+}
+
+.swatch-btn-custom {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: conic-gradient(#FF3B30, #FF9500, #FFCC00, #34C759, #007AFF, #AF52DE, #FF3B30);
+}
+
+.swatch-btn-custom input[type="color"] {
+  position: absolute;
+  inset: -4px;
+  width: 36px;
+  height: 36px;
+  opacity: 0;
+  cursor: pointer;
+}
+
 /* Clean Collapsible Disclosures */
 .disclosure-summary {
   list-style: none;

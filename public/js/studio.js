@@ -859,6 +859,20 @@ export class StudioEditorController {
           });
           row.appendChild(sb);
         }
+        const isCustomBg = e.bgReplace !== 'transparent' && !BG_SWATCHES.some((s) => s.id === e.bgReplace);
+        const customLbl = el('label', `swatch-btn swatch-btn-custom${isCustomBg ? ' active' : ''}`);
+        customLbl.title = 'Custom Background Color';
+        if (isCustomBg) customLbl.style.background = e.bgReplace;
+        const colorInp = document.createElement('input');
+        colorInp.type = 'color';
+        colorInp.value = isCustomBg ? e.bgReplace : '#FFFFFF';
+        colorInp.setAttribute('aria-label', 'Custom Studio replacement background color');
+        colorInp.addEventListener('change', () => {
+          e.bgReplace = colorInp.value;
+          this.renderPanel();
+        });
+        customLbl.appendChild(colorInp);
+        row.appendChild(customLbl);
         bgGrp.appendChild(row);
         box.appendChild(bgGrp);
       }

@@ -132,31 +132,58 @@ def inspect_image_details(source_path: Path, temp_dir: Path) -> Dict[str, Any]:
     }
 
 
-def remove_backdrop_smart(img: Image.Image, tolerance: int = 34, bg_replace: str = "transparent") -> Image.Image:
-    """Corner-seeded flood-fill + feathered alpha backdrop removal for solid/studio backgrounds & logos."""
+def remove_backdrop_smart(
+    img: Image.Image,
+    tolerance: int = 34,
+    bg_replace: str = "transparent",
+    mode: str = "auto",
+) -> Image.Image:
+    """Corner-seeded flood-fill + feathered alpha backdrop removal for studio portraits, walls & logos."""
     rgba = img.convert("RGBA")
     arr = np.asarray(rgba, dtype=np.float32)
     h, w, _ = arr.shape
 
-    # Sample reference background color from the 4 corners (5x5 patches)
-    p = max(1, min(6, w // 20, h // 20))
-    corner_patches = np.concatenate([
-        arr[:p, :p, :3].reshape(-1, 3),
-        arr[:p, w - p:, :3].reshape(-1, 3),
-        arr[h - p:, :p, :3].reshape(-1, 3),
-        arr[h - p:, w - p:, :3].reshape(-1, 3),
-    ], axis=0)
-    bg_color = np.median(corner_patches, axis=0)
-
-    # Euclidean color distance in RGB space
-    diff = arr[:, :, :3] - bg_color
-    dist = np.sqrt(np.sum(diff * diff, axis=-1))
-
     tol = max(8.0, min(140.0, float(tolerance) * 1.45))
     feather_hi = tol * 1.32
 
-    # Fast edge-connected flood-fill on downsampled mask if huge, or direct mask for crisp edges
-    candidate = dist <= feather_hi
+    if mode == "portrait":
+        # Sample upper wall corners/edges (never bottom corners where clothing sits)
+        top_h = max(2, min(8, h // 16))
+        p = max(2, min(8, w // 16))
+        patch_list = [
+            arr[:top_h, :p, :3].reshape(-1, 3),
+            arr[:top_h, w - p:, :3].reshape(-1, 3),
+            arr[:top_h, max(0, w // 8):min(w, w // 8 + p), :3].reshape(-1, 3),
+            arr[:top_h, max(0, (7 * w) // 8 - p):min(w, (7 * w) // 8), :3].reshape(-1, 3),
+        ]
+        bg_color = np.median(np.concatenate(patch_list, axis=0), axis=0)
+
+        # Chroma-weighted distance handles subtle wall shadows without eroding skin/hair edges
+        diff = arr[:, :, :3] - bg_color
+        dl = np.mean(diff, axis=-1)
+        dc = np.sqrt(np.mean((diff - dl[..., None]) ** 2, axis=-1))
+        dist = np.sqrt((0.72 * dl) ** 2 + (2.25 * dc) ** 2)
+
+        # Protect center facial oval so highlights never bridge into cheeks/forehead
+        yy, xx = np.ogrid[:h, :w]
+        ell = ((xx / max(1.0, float(w)) - 0.50) / 0.21) ** 2 + ((yy / max(1.0, float(h)) - 0.43) / 0.26) ** 2
+        edge_scale = np.where(ell < 0.85, 0.35, 1.0).astype(np.float32)
+    else:
+        # Sample reference background color from the 4 corners (5x5 patches)
+        p = max(1, min(6, w // 20, h // 20))
+        corner_patches = np.concatenate([
+            arr[:p, :p, :3].reshape(-1, 3),
+            arr[:p, w - p:, :3].reshape(-1, 3),
+            arr[h - p:, :p, :3].reshape(-1, 3),
+            arr[h - p:, w - p:, :3].reshape(-1, 3),
+        ], axis=0)
+        bg_color = np.median(corner_patches, axis=0)
+        diff = arr[:, :, :3] - bg_color
+        dist = np.sqrt(np.sum(diff * diff, axis=-1))
+        edge_scale = 1.0
+
+    # Fast edge-connected flood-fill from image borders
+    candidate = dist <= (feather_hi * edge_scale)
     visited = np.zeros((h, w), dtype=bool)
     queue: deque = deque()
 
@@ -193,7 +220,7 @@ def remove_backdrop_smart(img: Image.Image, tolerance: int = 34, bg_replace: str
 
     # Build soft anti-aliased alpha mask
     alpha = arr[:, :, 3].copy()
-    soft = np.clip((dist - tol * 0.72) / max(1.0, feather_hi - tol * 0.72), 0.0, 1.0)
+    soft = np.clip((dist - (tol * edge_scale) * 0.72) / np.maximum(1.0, (feather_hi - tol * 0.72) * edge_scale), 0.0, 1.0)
     alpha = np.where(visited, alpha * soft, alpha)
 
     out_arr = arr.copy()
@@ -201,7 +228,7 @@ def remove_backdrop_smart(img: Image.Image, tolerance: int = 34, bg_replace: str
     cutout = Image.fromarray(out_arr.astype(np.uint8), mode="RGBA")
     # Slight smooth on alpha channel to eliminate jagged pixels
     r_ch, g_ch, b_ch, a_ch = cutout.split()
-    a_ch = a_ch.filter(ImageFilter.GaussianBlur(radius=0.6))
+    a_ch = a_ch.filter(ImageFilter.GaussianBlur(radius=0.75 if mode == "portrait" else 0.6))
     cutout = Image.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
 
     if bg_replace and bg_replace != "transparent":

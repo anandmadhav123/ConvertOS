@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from converter import flatten_alpha, hex_to_rgb, open_any_image, sanitize_base_name
 from passport_specs import PASSPORT_SPEC_MAP
+from studio_engine import remove_backdrop_smart
 from verifier import verify_output_file
 
 
@@ -234,6 +235,17 @@ def process_passport_photo(
     target_h = int(spec["heightPx"])
     dpi = int(spec["dpi"])
     resized = cropped.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+
+    # 4b. Optional 1-click Portrait Background Color Replacement
+    replace_bg = bool(options.get("replaceBg"))
+    if replace_bg:
+        bg_tol = max(12, min(70, int(options.get("bgTolerance", 32) or 32)))
+        resized = remove_backdrop_smart(
+            resized,
+            tolerance=bg_tol,
+            bg_replace=bg_hex,
+            mode="portrait",
+        ).convert("RGB")
 
     # 5. Optional Studio Auto-Enhance (subtle exposure balance + clarity for visa portraits)
     if options.get("autoEnhance"):
