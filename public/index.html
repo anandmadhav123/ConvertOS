@@ -117,17 +117,17 @@
 
       <!-- Apple-style Mode Switcher -->
       <nav class="mode-switcher" aria-label="Workspace Mode">
-        <button class="mode-btn active" id="modeConverterBtn" type="button" data-mode="converter">
-          Converter
-        </button>
-        <button class="mode-btn" id="modeStudioBtn" type="button" data-mode="studio">
-          Studio Editor
-        </button>
-        <button class="mode-btn" id="modePassportBtn" type="button" data-mode="passport">
+        <button class="mode-btn active" id="modePassportBtn" type="button" data-mode="passport">
           Passport &amp; Visa
         </button>
         <button class="mode-btn" id="modeVerifyBtn" type="button" data-mode="verify">
           Verify Photo
+        </button>
+        <button class="mode-btn" id="modeConverterBtn" type="button" data-mode="converter">
+          Resize &amp; Convert
+        </button>
+        <button class="mode-btn" id="modeStudioBtn" type="button" data-mode="studio">
+          Studio Editor
         </button>
       </nav>
 
@@ -167,9 +167,9 @@
   <main class="container">
     <!-- Minimal Hero -->
     <section class="hero" id="heroSection">
-      <h1 class="hero-title">Convert images.<br class="mobile-br"/> Zero typing.</h1>
+      <h1 class="hero-title">Passport &amp; Visa Photos.<br class="mobile-br"/> Exact compliance.</h1>
       <p class="hero-subtitle">
-        Drop your photos, tap a format and its parameters, and convert asynchronously with pause &amp; resume.
+        Select a country, align your face with the biometric guide, and export portal-ready dimensions &amp; file size.
       </p>
       <div class="trust-bar" aria-label="Privacy &amp; Quality Guarantees">
         <span class="trust-pill">
@@ -182,8 +182,8 @@
       </div>
     </section>
 
-    <!-- Primary Workspace Grid -->
-    <div class="workspace" id="workspace">
+    <!-- Primary Workspace Grid (Resize & Convert) -->
+    <div class="workspace hidden" id="workspace">
       <!-- Left Column: Dropzone + Async Upload & Conversion Queue -->
       <section class="stage-column">
         <!-- Drop Zone (expands cleanly when empty, compacts gracefully once files exist) -->
@@ -517,7 +517,7 @@
     </div>
 
     <!-- Passport & Visa Photo Studio Workspace -->
-    <div class="workspace hidden" id="passportWorkspace">
+    <div class="workspace" id="passportWorkspace">
       <!-- Left Column: Photo Strip + Interactive Biometric Cropper + Compliant Output -->
       <section class="stage-column">
         <!-- Empty / Compact Dropzone for Passport Studio -->
@@ -1060,13 +1060,13 @@
       </article>
 
       <article class="seo-card">
-        <h2>Studio Image Editor &amp; Exact-KB Converter</h2>
+        <h2>Resize Dimensions, Exact-KB &amp; Studio Tools</h2>
         <p>
-          Beyond official ID photos, switch seamlessly to <a href="/studio">Studio Editor</a> or <a href="/converter">Image Converter</a> without re-uploading your files:
+          Beyond official ID photos, switch seamlessly to <a href="/converter">Resize &amp; Convert</a> or <a href="/studio">Studio Editor</a> without re-uploading your files:
         </p>
         <ul class="seo-list">
-          <li><strong>Exact KB Compression:</strong> Target 50 KB, 100 KB, 200 KB, or custom limits automatically without guesswork.</li>
-          <li><strong>Modern &amp; Classic Formats:</strong> Convert between PNG, JPEG, WebP, AVIF, HEIC, TIFF, GIF, BMP, ICO favicons, and multi-image PDF or animated GIF.</li>
+          <li><strong>Custom Dimensions &amp; KB Limits:</strong> Resize to exact pixel widths/heights and target 20 KB, 50 KB, 240 KB, or custom limits automatically without guesswork.</li>
+          <li><strong>Modern Formats &amp; PDF Merge:</strong> Convert between PNG, JPEG, WebP, AVIF, HEIC, TIFF, GIF, BMP, ICO favicons, and multi-image PDF or animated GIF.</li>
           <li><strong>Studio Tools:</strong> Aspect-ratio cropping, solid backdrop cleanup, sensitive-info blur/pixelate redaction, custom watermarks, and EXIF inspection.</li>
         </ul>
       </article>
@@ -1085,7 +1085,7 @@
         </details>
         <details class="faq-item">
           <summary>Can I compress a photo below 50 KB or 240 KB for portals like PAN or DS-160?</summary>
-          <p>Yes. Selecting India PAN/UPSC or US DS-160 automatically targets official portal KB limits, or you can set any custom Target KB size inside Converter mode.</p>
+          <p>Yes. Selecting India PAN/UPSC or US DS-160 automatically targets official portal KB limits, or you can set any custom dimension or Target KB size inside Resize &amp; Convert mode.</p>
         </details>
       </div>
     </div>
@@ -1094,9 +1094,9 @@
       <span>VisaPassportImage &middot; Biometric Photo &amp; Image Studio</span>
       <nav class="footer-links" aria-label="Footer navigation">
         <a href="/passport">Passport &amp; Visa</a>
-        <a href="/studio">Studio Editor</a>
-        <a href="/converter">Image Converter</a>
         <a href="/verify">Verify Photo</a>
+        <a href="/converter">Resize &amp; Convert</a>
+        <a href="/studio">Studio Editor</a>
         <a href="/privacy">Privacy Policy</a>
         <a href="/terms">Terms of Service</a>
       </nav>

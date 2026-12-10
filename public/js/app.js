@@ -278,8 +278,7 @@ async function loadPortraitSample() {
 }
 
 function resolveDomainDefaultMode() {
-  const host = (window.location.hostname || '').toLowerCase();
-  return host.includes('visapassportimage') ? 'passport' : 'converter';
+  return 'passport';
 }
 
 function resolveInitialMode() {
@@ -337,9 +336,9 @@ function setMode(mode, { updateUrl = true, trackTab = true } = {}) {
       studioEditor.updateFrameGeometry();
     }
   } else {
-    els.heroTitle.innerHTML = 'Convert images.<br class="mobile-br"/> Zero typing.';
+    els.heroTitle.innerHTML = 'Resize &amp; convert.<br class="mobile-br"/> Exact dimensions &amp; KB.';
     els.heroSubtitle.textContent =
-      'Drop your photos, tap a format, target KB size, or batch compose — with resumable upload & download.';
+      'Resize to custom pixel dimensions, compress to exact KB caps (20/50/240 KB), convert formats, or merge PDFs.';
   }
 
   if (updateUrl && window.history?.replaceState) {

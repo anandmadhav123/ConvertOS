@@ -334,8 +334,8 @@ export class InteractiveDemoController {
         },
       },
       {
-        title: '5. Converter: Exact KB & Merge PDF',
-        body: 'In Converter mode, convert WebP/AVIF/PNG/JPEG, enforce any strict Target KB cap (50 KB, 100 KB, 200 KB), or merge multiple photos/documents into a single PDF.',
+        title: '5. Resize & Convert: Dimensions, KB & Merge PDF',
+        body: 'In Resize & Convert mode, set custom pixel dimensions, enforce strict Target KB caps (20 KB, 50 KB, 240 KB), convert WebP/AVIF/PNG/JPEG, or merge multiple photos/documents into a single PDF.',
         hint: 'Click Finish to jump back to Passport & Visa and upload your own portrait.',
         run: async () => {
           this.setMode('converter');
