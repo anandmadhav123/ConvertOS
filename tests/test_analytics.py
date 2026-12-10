@@ -388,6 +388,8 @@ def main() -> None:
             assert b'data-ad-slot="9876543210"' in raw_idx
             assert b'name="google-site-verification" content="gsc-verify-xyz"' in raw_idx
             assert "pagead2.googlesyndication.com" in hdr_idx.get("content-security-policy", "")
+            assert "*.googlesyndication.com" in hdr_idx.get("content-security-policy", "")
+            assert hdr_idx.get("referrer-policy") == "strict-origin-when-cross-origin"
             print("4. SEO, Sitemap, Policy Pages & AdSense Injection OK")
         finally:
             ad_proc.terminate()
