@@ -141,6 +141,12 @@ def main() -> None:
             }, {"Cookie": cookie1})
             pr_bg_data = json.loads(pr_bg)
             assert pr_bg_data["verification"]["allPassed"] is True
+            assert pr_bg_data["verification"]["gateStatus"] == "CERTIFIED"
+            assert pr_bg_data["verification"]["authenticated"] is True
+            assert pr_bg_data["verification"]["qualityScore"] == 100
+            assert len(pr_bg_data["verification"]["gateSignature"]) == 16
+            bg_keys = {c["key"] for c in pr_bg_data["verification"]["checks"]}
+            assert {"integrity", "dimensions", "aspectRatio", "format", "fileSize", "dpi", "colorMode", "backgroundColor", "privacy"} <= bg_keys
             st_bg_dl, bg_dl_bytes, _ = req(base, "GET", pr_bg_data["downloadUrl"], headers={"Cookie": cookie1})
             assert st_bg_dl == 200
             bg_out_img = Image.open(io.BytesIO(bg_dl_bytes))
@@ -171,7 +177,7 @@ def main() -> None:
                 "uploadId": uid2, "edit": {"removeBg": True, "bgReplace": "#FFE4B5", "bgTolerance": 32, "outputFormat": "png"}
             }, {"Cookie": cookie2})
 
-            # Batch Compose verification + SHA-256 integrity
+            # Batch Compose verification + SHA-256 integrity (collage + merge-pdf page count check)
             st_comp, raw_comp, _ = req(base, "POST", "/api/batch/compose", {
                 "mode": "collage",
                 "uploadIds": [uid2, uid2],
@@ -180,7 +186,18 @@ def main() -> None:
             assert st_comp == 200, f"batch compose failed {st_comp}: {raw_comp}"
             comp_data = json.loads(raw_comp)
             assert comp_data["verification"]["allPassed"] is True
+            assert comp_data["verification"]["gateStatus"] == "CERTIFIED"
             assert comp_data["sha256"] == comp_data["verification"]["sha256"]
+
+            st_pdf, raw_pdf, _ = req(base, "POST", "/api/batch/compose", {
+                "mode": "merge-pdf",
+                "uploadIds": [uid2, uid2],
+                "options": {"dpi": 150}
+            }, {"Cookie": cookie2})
+            assert st_pdf == 200
+            pdf_data = json.loads(raw_pdf)
+            assert pdf_data["verification"]["allPassed"] is True
+            assert pdf_data["verification"]["measured"]["pages"] == 2
 
             # User visits /verify and runs standalone /api/verify checks (preset mismatch -> custom pass)
             req(base, "POST", "/api/analytics/event", {"eventType": "section_view", "section": "verify"}, {"Cookie": cookie2})
@@ -247,7 +264,7 @@ def main() -> None:
             assert op_map["convert"]["count"] == 1 and op_map["convert"]["uniqueUsers"] == 1
             assert op_map["passport_process"]["count"] == 3 and op_map["passport_process"]["uniqueUsers"] == 1
             assert op_map["studio_process"]["count"] == 2 and op_map["studio_process"]["uniqueUsers"] == 1
-            assert op_map["batch_compose"]["count"] == 1 and op_map["batch_compose"]["uniqueUsers"] == 1
+            assert op_map["batch_compose"]["count"] == 2 and op_map["batch_compose"]["uniqueUsers"] == 1
             assert op_map["verify_photo"]["count"] == 2 and op_map["verify_photo"]["uniqueUsers"] == 1
             assert op_map["upload_complete"]["count"] == 2 and op_map["upload_complete"]["uniqueUsers"] == 2
             assert op_map["download_start"]["count"] == 2
@@ -403,6 +420,8 @@ def main() -> None:
             assert b'name="google-adsense-account" content="ca-pub-1234567890123456"' in raw_idx
             assert b"pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456" in raw_idx
             assert b'data-ad-slot="9876543210"' in raw_idx
+            assert b'data-ad-format="horizontal"' in raw_idx
+            assert raw_idx.index(b"seo-faq-wrap") < raw_idx.index(b"ad-slot-shell") < raw_idx.index(b"site-footer")
             assert b'name="google-site-verification" content="gsc-verify-xyz"' in raw_idx
             assert "pagead2.googlesyndication.com" in hdr_idx.get("content-security-policy", "")
             assert "*.googlesyndication.com" in hdr_idx.get("content-security-policy", "")
@@ -415,7 +434,7 @@ def main() -> None:
     # 5. Verify DOM IDs referenced in JS modules exist in corresponding HTML files
     idx_html = (root / "public/index.html").read_text(encoding="utf-8")
     an_html = (root / "public/analytics.html").read_text(encoding="utf-8")
-    for js_name, html_text in [("verify_mode.js", idx_html), ("passport.js", idx_html), ("analytics_dashboard.js", an_html)]:
+    for js_name, html_text in [("verify_mode.js", idx_html), ("passport.js", idx_html), ("compare.js", idx_html), ("analytics_dashboard.js", an_html)]:
         js_text = (root / "public/js" / js_name).read_text(encoding="utf-8")
         missing = [
             el_id for el_id in re.findall(r"getElementById\(['\"]([A-Za-z0-9_-]+)['\"]\)", js_text)

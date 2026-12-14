@@ -1467,6 +1467,7 @@ button, a, [role="button"], input, select {
   height: 28px;
   border-radius: 50%;
   border: 2px solid var(--border-strong);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
   cursor: pointer;
   padding: 0;
   transition: transform 0.16s var(--ease-spring), box-shadow 0.16s ease;
@@ -2440,25 +2441,28 @@ button, a, [role="button"], input, select {
 /* ==========================================================================
    Responsive Design
    ========================================================================== */
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .brand-tag {
     display: none;
   }
 
-  .workspace {
-    grid-template-columns: 1fr;
+  .topbar-inner {
+    gap: 10px;
+    padding: 0 16px;
   }
 
-  .inspector-column {
-    position: static;
+  .mode-btn {
+    padding: 6px 11px;
+    font-size: 12.5px;
   }
 
-  .highlights-strip {
-    grid-template-columns: 1fr;
+  .icon-pill-btn {
+    padding: 0 10px;
+    font-size: 12.5px;
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 960px) {
   .topbar {
     height: auto;
     padding: 8px 0;
@@ -2477,8 +2481,23 @@ button, a, [role="button"], input, select {
 
   .mode-btn {
     flex: 1;
+    text-align: center;
   }
 
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .inspector-column {
+    position: static;
+  }
+
+  .highlights-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
   .crop-sliders-bar {
     grid-template-columns: 1fr;
   }
@@ -2494,11 +2513,46 @@ button, a, [role="button"], input, select {
 
 @media (max-width: 600px) {
   .container {
-    padding: 24px 14px 48px;
+    padding: 20px 14px 44px;
   }
 
   .topbar-inner {
-    padding: 0 14px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .brand-name {
+    font-size: 15px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .hide-xs,
+  .queue-pill {
+    display: none;
+  }
+
+  .icon-pill-btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+
+  .mode-switcher {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 14px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .mode-btn {
+    padding: 7px 6px;
+    font-size: 12px;
+    border-radius: 10px;
   }
 
   .mobile-br {
@@ -2531,28 +2585,55 @@ button, a, [role="button"], input, select {
 }
 
 /* ==========================================================================
-   AdSense Container, Below-the-Fold SEO Guide, FAQ & Policy Pages
+   AdSense Footer Banner (Compact Horizontal Leaderboard, Auto-Collapses Unfilled)
    ========================================================================== */
 .ad-slot-shell {
-  max-width: 1180px;
-  margin: 0 auto 28px;
-  padding: 12px 16px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  min-height: 100px;
+  width: 100%;
+  max-width: 728px;
+  margin: 0 auto;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 1px solid transparent;
+  max-height: 112px;
+  overflow: hidden;
   text-align: center;
   position: relative;
   z-index: 1;
+  transition: padding 0.2s ease, margin 0.2s ease, border-color 0.2s ease;
 }
 
-.ad-slot-label {
-  display: block;
-  font-size: 10px;
+.ad-slot-shell .ad-slot-label {
+  display: none;
+  font-size: 9.5px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
+}
+
+.ad-slot-shell.ad-filled {
+  margin: 22px auto 18px;
+  padding: 6px 10px 8px;
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+}
+
+.ad-slot-shell.ad-filled .ad-slot-label {
+  display: block;
+}
+
+.ad-slot-shell.ad-unfilled,
+.ad-slot-shell:has(ins.adsbygoogle[data-ad-status="unfilled"]),
+ins.adsbygoogle[data-ad-status="unfilled"] {
+  display: none !important;
+}
+
+@media (max-width: 600px) {
+  .ad-slot-shell {
+    max-width: 100%;
+    max-height: 76px;
+  }
 }
 
 .seo-section {
@@ -3121,6 +3202,38 @@ button, a, [role="button"], input, select {
   font-size: 11.5px;
   font-weight: 700;
   color: var(--orange-bright);
+}
+
+.verify-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.verify-seal-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-tertiary);
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-hairline);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.verify-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.file-cert-drawer {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+
+.compare-cert-wrap {
+  padding: 0 22px 12px;
 }
 
 .verify-receipt-btn {

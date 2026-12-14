@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 from converter import flatten_alpha, hex_to_rgb, open_any_image, sanitize_base_name
 from passport_specs import PASSPORT_SPEC_MAP
 from studio_engine import remove_backdrop_smart
-from verifier import verify_output_file
+from verifier import enforce_quality_gate
 
 
 def _encode_jpeg_bytes(
@@ -271,22 +271,37 @@ def process_passport_photo(
     min_kb = int(spec["minKb"])
     max_kb = int(spec["maxKb"])
 
-    verification = verify_output_file(
-        output_path,
-        {
-            "mode": "passport",
-            "expectedFormat": "jpeg",
-            "expectedWidth": target_w,
-            "expectedHeight": target_h,
-            "minKb": min_kb,
-            "maxKb": max_kb,
-            "expectedDpi": dpi,
-            "expectedColorMode": "RGB",
-            "stripMetadata": True,
-            "sourceCropSize": (right - left, bottom - top),
-            "checkBackdrop": True,
-        },
-    )
+    passport_contract: Dict[str, Any] = {
+        "mode": "passport",
+        "expectedFormat": "jpeg",
+        "expectedWidth": target_w,
+        "expectedHeight": target_h,
+        "expectedAspectRatio": target_w / float(target_h),
+        "expectedAspectLabel": spec["physical"],
+        "minKb": min_kb,
+        "maxKb": max_kb,
+        "expectedDpi": dpi,
+        "expectedColorMode": "RGB",
+        "expectedBgColor": bg_hex if replace_bg else "",
+        "stripMetadata": True,
+        "sourceCropSize": (right - left, bottom - top),
+        "checkBackdrop": True,
+    }
+
+    def _remediate_passport(v: Dict[str, Any]) -> bool:
+        failed_keys = {c["key"] for c in v["checks"] if not c["passed"]}
+        if not (failed_keys & {"fileSize", "dpi", "privacy", "colorMode", "dimensions"}):
+            return False
+        fixed_im = resized.convert("RGB")
+        if fixed_im.size != (target_w, target_h):
+            fixed_im = fixed_im.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+        re_bytes, _ = encode_compliant_jpeg(fixed_im, dpi=dpi, min_kb=min_kb, max_kb=max_kb)
+        output_path.write_bytes(re_bytes)
+        return True
+
+    verification = enforce_quality_gate(output_path, passport_contract, remediate_fn=_remediate_passport)
+    size_bytes = os.path.getsize(output_path)
+    size_kb = round(size_bytes / 1024, 1)
     check_map = {c["key"]: bool(c["passed"]) for c in verification["checks"]}
 
     result: Dict[str, Any] = {
@@ -337,13 +352,15 @@ def process_passport_photo(
         sheet_path = sheet_dir / sheet_name
         sheet_bytes = build_print_sheet_4x6(resized, dpi=dpi)
         sheet_path.write_bytes(sheet_bytes)
-        sheet_verification = verify_output_file(
+        sheet_verification = enforce_quality_gate(
             sheet_path,
             {
                 "mode": "passport_sheet",
                 "expectedFormat": "jpeg",
                 "expectedWidth": 1800,
                 "expectedHeight": 1200,
+                "expectedAspectRatio": 1.5,
+                "expectedAspectLabel": '6×4" Print Sheet',
                 "expectedDpi": 300,
                 "expectedColorMode": "RGB",
                 "stripMetadata": True,

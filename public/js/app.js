@@ -10,6 +10,7 @@ import { StudioEditorController } from './studio.js';
 import { trackEvent } from './tracker.js';
 import { MAX_UPLOAD_BYTES, ResumableUploadManager, formatBytes } from './uploader.js';
 import { VerifyPhotoController } from './verify_mode.js';
+import { renderVerificationCertificate } from './verify_ui.js';
 
 const SAMPLE_VARIANTS = ['aurora', 'sunset', 'studio'];
 
@@ -586,6 +587,7 @@ function createItemRow(item) {
       </div>
     </div>
     <div class="file-actions"></div>
+    <div class="file-cert-drawer hidden"></div>
   `;
 
   els.queueList.appendChild(row);
@@ -760,6 +762,12 @@ function renderItemRow(item) {
       });
       actions.appendChild(resumeDlBtn);
     } else {
+      const proofBtn = item.result.verification
+        ? makeActionPill(item.showCert ? 'Hide Proof' : '✓ Proof', item.showCert ? 'pill-action-blue' : '', '', () => {
+            item.showCert = !item.showCert;
+            renderItemRow(item);
+          })
+        : null;
       const cmpBtn = makeActionPill('Compare', '', compareIconSvg(), () => {
         compareModal.open(item);
       });
@@ -772,7 +780,8 @@ function renderItemRow(item) {
           expectedSha256: item.result.sha256 || item.result.verification?.sha256 || '',
         });
       });
-      actions.append(cmpBtn, saveBtn);
+      if (proofBtn) actions.append(proofBtn, cmpBtn, saveBtn);
+      else actions.append(cmpBtn, saveBtn);
     }
   } else if (item.status === 'error') {
     const retryBtn = makeActionPill('Retry', 'pill-action-blue', playIconSvg(), () => {
@@ -793,6 +802,21 @@ function renderItemRow(item) {
   removeBtn.innerHTML = `<svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
   removeBtn.addEventListener('click', () => removeItem(item));
   actions.appendChild(removeBtn);
+
+  const certDrawer = row.querySelector('.file-cert-drawer');
+  if (certDrawer) {
+    if (item.status === 'converted' && item.result?.verification && item.showCert) {
+      certDrawer.classList.remove('hidden');
+      renderVerificationCertificate(certDrawer, item.result.verification, {
+        showDisclaimer: false,
+        title: 'Quality Gate Certified',
+        filenameBase: item.result.outputName.replace(/\.[^.]+$/, ''),
+      });
+    } else {
+      certDrawer.classList.add('hidden');
+      certDrawer.innerHTML = '';
+    }
+  }
 }
 
 function sep() {

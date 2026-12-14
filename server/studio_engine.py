@@ -22,7 +22,7 @@ from PIL import ExifTags, Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from converter import ensure_pixel_budget, flatten_alpha, hex_to_rgb, open_any_image, sanitize_base_name
 from formats import FORMAT_MAP
-from verifier import verify_output_file
+from verifier import enforce_quality_gate
 
 MAX_BORDER_PX = 1000
 
@@ -570,18 +570,47 @@ def process_studio_edit(
         flatten_alpha(img, "#FFFFFF").save(output_path, format="JPEG", quality=quality, progressive=True, optimize=True)
 
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
-    size_bytes = os.path.getsize(output_path)
 
-    verification = verify_output_file(
-        output_path,
-        {
-            "mode": "studio",
-            "expectedFormat": out_fmt,
-            "expectedWidth": img.width,
-            "expectedHeight": img.height,
-            "stripMetadata": True,
-        },
-    )
+    aspect_map = {
+        "1:1": 1.0,
+        "4:5": 4.0 / 5.0,
+        "16:9": 16.0 / 9.0,
+        "9:16": 9.0 / 16.0,
+        "4:3": 4.0 / 3.0,
+        "3:2": 3.0 / 2.0,
+        "2:1": 2.0,
+    }
+    aspect_key = str(edit.get("aspect", "original"))
+    exp_ratio = aspect_map.get(aspect_key) if border_px == 0 else None
+    bg_rep = str(edit.get("bgReplace", "transparent"))
+    exp_bg = bg_rep if (edit.get("removeBg") and bg_rep != "transparent" and border_px == 0 and corner_radius == 0) else ""
+
+    studio_contract: Dict[str, Any] = {
+        "mode": "studio",
+        "expectedFormat": out_fmt,
+        "expectedWidth": img.width,
+        "expectedHeight": img.height,
+        "expectedAspectRatio": exp_ratio,
+        "expectedAspectLabel": aspect_key if exp_ratio else "",
+        "expectedAlpha": bool(needs_alpha and out_fmt in ("png", "webp", "avif")),
+        "expectedBgColor": exp_bg,
+        "stripMetadata": True,
+    }
+
+    def _remediate_studio(v: Dict[str, Any]) -> bool:
+        failed_keys = {c["key"] for c in v["checks"] if not c["passed"]}
+        if "privacy" not in failed_keys:
+            return False
+        if out_fmt == "png":
+            img.save(output_path, format="PNG", compress_level=6, optimize=True)
+            return True
+        if out_fmt == "jpeg":
+            flatten_alpha(img, "#FFFFFF").save(output_path, format="JPEG", quality=quality, progressive=True, optimize=True)
+            return True
+        return False
+
+    verification = enforce_quality_gate(output_path, studio_contract, remediate_fn=_remediate_studio)
+    size_bytes = os.path.getsize(output_path)
 
     return {
         "conversionId": conversion_id,
@@ -709,16 +738,19 @@ def process_batch_compose(
     else:
         raise ValueError(f"Unsupported compose mode: {mode}")
 
+    compose_count = len(loaded)
     for im in loaded:
         im.close()
 
-    verification = verify_output_file(
+    verification = enforce_quality_gate(
         output_path,
         {
             "mode": "compose",
             "expectedFormat": fmt,
             "expectedWidth": out_w if fmt != "pdf" else None,
             "expectedHeight": out_h if fmt != "pdf" else None,
+            "expectedPages": compose_count if mode == "merge-pdf" else 0,
+            "expectedFrames": compose_count if mode == "animated-gif" else 0,
             "stripMetadata": True,
         },
     )

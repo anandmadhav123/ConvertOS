@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps, features
 
 from formats import DEFAULT_OPTIONS, FORMAT_MAP, RESOLUTION_MAP
 from security import validate_image_magic_bytes
-from verifier import verify_output_file
+from verifier import enforce_quality_gate
 
 # Pillow parses untrusted uploads. Refuse to run on releases with known decoder advisories (11.3.0 had 24,
 # including PSD/TIFF/BMP-RLE/JPEG 2000 memory-safety bugs) -- see requirements.txt.
@@ -515,10 +515,15 @@ def convert_image(
 
         return _try_save(cur, 12), cur
 
+    # Capture exact user-requested dimensions before KB compression (so Quality Gate catches silent drift)
+    requested_w, requested_h = img.width, img.height
+    downscaled_for_kb = False
+
     if target_kb > 0 and fmt in ("webp", "avif", "jpeg", "png", "heic"):
         out_bytes, final_im = _encode_to_target_kb(img, fmt, target_kb)
         output_path.write_bytes(out_bytes)
         img = final_im
+        downscaled_for_kb = (img.width != requested_w) or (img.height != requested_h)
         if fmt == "heic" and HAS_SIPS:
             preview_path = out_dir / "preview.png"
             subprocess.run(
@@ -700,20 +705,46 @@ def convert_image(
         save_img.save(preview_path, format="PNG", compress_level=4)
 
     duration_ms = max(1, int((time.perf_counter() - started) * 1000))
-    file_size = os.path.getsize(output_path)
 
-    verification = verify_output_file(
-        output_path,
-        {
-            "mode": "converter",
-            "expectedFormat": fmt,
-            "expectedWidth": img.width if fmt != "ico" else None,
-            "expectedHeight": img.height if fmt != "ico" else None,
-            "targetSizeKb": target_kb,
-            "expectedDpi": dpi_val if (dpi_val > 0 and fmt in ("jpeg", "png", "tiff", "bmp")) else 0,
-            "stripMetadata": not bool(opts.get("keepMetadata", False)),
-        },
-    )
+    gate_contract: Dict[str, Any] = {
+        "mode": "converter",
+        "expectedFormat": fmt,
+        "expectedWidth": requested_w if fmt not in ("ico", "pdf") else None,
+        "expectedHeight": requested_h if fmt not in ("ico", "pdf") else None,
+        "downscaledForKb": downscaled_for_kb,
+        "targetSizeKb": target_kb,
+        "expectedDpi": dpi_val if (dpi_val > 0 and fmt in ("jpeg", "png", "tiff", "bmp")) else 0,
+        "expectedGrayscale": bool(opts.get("grayscale")) and fmt != "pdf",
+        "expectedPages": 1 if fmt == "pdf" else 0,
+        "stripMetadata": not bool(opts.get("keepMetadata", False)),
+    }
+
+    def _remediate_converter(v: Dict[str, Any]) -> bool:
+        failed_keys = {c["key"] for c in v["checks"] if not c["passed"]}
+        if fmt not in ("jpeg", "webp", "png", "avif"):
+            return False
+        if "fileSize" in failed_keys and target_kb > 0:
+            re_bytes, re_im = _encode_to_target_kb(img, fmt, target_kb)
+            output_path.write_bytes(re_bytes)
+            gate_contract["downscaledForKb"] = (re_im.width != requested_w) or (re_im.height != requested_h)
+            return True
+        if "privacy" in failed_keys or "dpi" in failed_keys:
+            clean_kwargs: Dict[str, Any] = {}
+            if dpi_val > 0 and fmt in ("jpeg", "png"):
+                clean_kwargs["dpi"] = (dpi_val, dpi_val)
+            if fmt == "jpeg":
+                flatten_alpha(img, bg_hex).save(output_path, format="JPEG", quality=quality, optimize=True, **clean_kwargs)
+                return True
+            if fmt == "png":
+                img.save(output_path, format="PNG", compress_level=6, optimize=True, **clean_kwargs)
+                return True
+            if fmt == "webp":
+                img.save(output_path, format="WEBP", quality=quality, method=4)
+                return True
+        return False
+
+    verification = enforce_quality_gate(output_path, gate_contract, remediate_fn=_remediate_converter)
+    file_size = os.path.getsize(output_path)
 
     return {
         "conversionId": conversion_id,
@@ -723,8 +754,8 @@ def convert_image(
         "format": fmt,
         "mimeType": fmt_def["mimeType"],
         "size": file_size,
-        "width": img.width,
-        "height": img.height,
+        "width": verification["measured"]["width"] or img.width,
+        "height": verification["measured"]["height"] or img.height,
         "durationMs": duration_ms,
         "sha256": verification["sha256"],
         "verification": verification,

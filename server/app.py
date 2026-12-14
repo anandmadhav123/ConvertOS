@@ -161,7 +161,7 @@ def _render_seo_html(filepath: Path, canonical_path: str = "/") -> bytes:
             '<aside class="ad-slot-shell" aria-label="Advertisement">\n'
             '    <span class="ad-slot-label">Advertisement</span>\n'
             f'    <ins class="adsbygoogle" style="display:block" data-ad-client="{html.escape(ADSENSE_CLIENT_ID, quote=True)}" '
-            f'data-ad-slot="{html.escape(ADSENSE_SLOT_ID, quote=True)}" data-ad-format="auto" data-full-width-responsive="true"></ins>\n'
+            f'data-ad-slot="{html.escape(ADSENSE_SLOT_ID, quote=True)}" data-ad-format="horizontal" data-full-width-responsive="true"></ins>\n'
             '    <script src="/js/adsense.js" defer></script>\n'
             '  </aside>'
         )

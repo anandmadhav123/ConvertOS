@@ -814,6 +814,8 @@ export class PassportStudioController {
 
     if (data.printSheet) {
       this.els.sheetDownloadBtn.classList.remove('hidden');
+      const shOk = data.printSheet.verification?.allPassed;
+      this.els.sheetDownloadBtn.textContent = shOk ? '✓ Download 4×6" Sheet (300 DPI)' : 'Download 4×6" Sheet';
     } else {
       this.els.sheetDownloadBtn.classList.add('hidden');
     }

@@ -11,7 +11,7 @@ function el(tag, className, text) {
   return n;
 }
 
-export function renderVerificationCertificate(container, v, { showDisclaimer = true, title = 'Verified Output Certificate', filenameBase = 'visapassportimage' } = {}) {
+export function renderVerificationCertificate(container, v, { showDisclaimer = true, title = 'Quality Gate Certified', filenameBase = 'visapassportimage' } = {}) {
   if (!container) return;
   container.innerHTML = '';
   if (!v || !Array.isArray(v.checks)) return;
@@ -19,12 +19,23 @@ export function renderVerificationCertificate(container, v, { showDisclaimer = t
   const box = el('div', 'verify-cert-box');
 
   const head = el('div', 'verify-cert-head');
+  const passedCount = v.checksPassed ?? v.checks.filter((c) => c.passed).length;
+  const totalCount = v.checksTotal ?? v.checks.length;
+  const statusLabel = v.allPassed
+    ? (v.remediated ? `✓ Auto-Remediated · ${passedCount}/${totalCount}` : `✓ ${title} · ${passedCount}/${totalCount}`)
+    : `⚠ Needs Review · ${passedCount}/${totalCount}`;
+
   const badge = el(
     'span',
     v.allPassed ? 'verify-badge-pass' : 'verify-badge-warn',
-    v.allPassed ? `✓ ${title} · ID ${v.verificationId}` : `⚠ Check Mismatch · ID ${v.verificationId}`
+    `${statusLabel} · ID ${v.verificationId}`
   );
   head.appendChild(badge);
+
+  const headRight = el('div', 'verify-head-right');
+  if (v.gateSignature) {
+    headRight.appendChild(el('span', 'verify-seal-pill', `Seal ${v.gateSignature.slice(0, 8)}`));
+  }
 
   const receiptBtn = el('button', 'verify-receipt-btn', 'Receipt .json');
   receiptBtn.type = 'button';
@@ -39,9 +50,11 @@ export function renderVerificationCertificate(container, v, { showDisclaimer = t
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   });
-  head.appendChild(receiptBtn);
+  headRight.appendChild(receiptBtn);
+  head.appendChild(headRight);
   box.appendChild(head);
 
+  const tableWrap = el('div', 'verify-table-wrap');
   const table = el('table', 'verify-table');
   const thead = el('thead');
   const hrow = el('tr');
@@ -60,7 +73,8 @@ export function renderVerificationCertificate(container, v, { showDisclaimer = t
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
-  box.appendChild(table);
+  tableWrap.appendChild(table);
+  box.appendChild(tableWrap);
 
   if (Array.isArray(v.advisories) && v.advisories.length > 0) {
     for (const tip of v.advisories) {

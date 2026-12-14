@@ -3,6 +3,7 @@
  */
 import { trackEvent } from './tracker.js';
 import { formatBytes } from './uploader.js';
+import { renderVerificationCertificate } from './verify_ui.js';
 
 export class CompareModal {
   constructor() {
@@ -19,6 +20,7 @@ export class CompareModal {
     this.beforeLabel = document.getElementById('compareBeforeLabel');
     this.afterLabel = document.getElementById('compareAfterLabel');
     this.stats = document.getElementById('compareStats');
+    this.certWrap = document.getElementById('compareCertWrap');
     this.downloadLink = document.getElementById('compareDownloadLink');
 
     this.dragging = false;
@@ -98,6 +100,20 @@ export class CompareModal {
     badge.textContent = badgeText;
 
     this.stats.append(dimSpan, timeSpan, badge);
+
+    if (this.certWrap) {
+      if (out.verification) {
+        this.certWrap.classList.remove('hidden');
+        renderVerificationCertificate(this.certWrap, out.verification, {
+          showDisclaimer: false,
+          title: 'Quality Gate Certified',
+          filenameBase: out.outputName.replace(/\.[^.]+$/, ''),
+        });
+      } else {
+        this.certWrap.classList.add('hidden');
+        this.certWrap.innerHTML = '';
+      }
+    }
 
     this.downloadLink.href = out.downloadUrl;
     this.downloadLink.setAttribute('download', out.outputName);
