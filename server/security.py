@@ -302,29 +302,16 @@ def build_security_headers() -> Tuple[Dict[str, str], bool]:
     adsense_id = resolve_adsense_client_id()
 
     if adsense_id:
-        img_src = (
-            "'self' blob: data: https://pagead2.googlesyndication.com https://*.googlesyndication.com "
-            "https://*.googleadservices.com https://*.doubleclick.net https://*.google.com "
-            "https://*.gstatic.com https://*.adtrafficquality.google"
-        )
-        style_src = "'self' 'unsafe-inline' https://*.googlesyndication.com https://fonts.googleapis.com"
-        font_src = "font-src 'self' data: https://fonts.gstatic.com https://*.gstatic.com; "
+        img_src = "'self' blob: data: https: https://pagead2.googlesyndication.com https://*.googlesyndication.com"
+        style_src = "'self' 'unsafe-inline' https:"
+        font_src = "font-src 'self' data: https:; "
         script_src = (
-            "'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://*.googlesyndication.com "
-            "https://partner.googleadservices.com https://*.googleadservices.com "
-            "https://www.googletagservices.com https://*.doubleclick.net "
-            "https://*.google.com https://*.gstatic.com https://*.adtrafficquality.google"
+            "'self' 'unsafe-inline' 'unsafe-eval' https: "
+            "https://pagead2.googlesyndication.com https://*.googlesyndication.com"
         )
-        connect_src = (
-            "'self' https://pagead2.googlesyndication.com https://*.googlesyndication.com "
-            "https://*.googleadservices.com https://*.doubleclick.net https://*.google.com "
-            "https://*.gstatic.com https://*.adtrafficquality.google"
-        )
-        frame_src = (
-            "frame-src 'self' https://googleads.g.doubleclick.net https://*.doubleclick.net "
-            "https://tpc.googlesyndication.com https://*.googlesyndication.com "
-            "https://www.google.com https://*.google.com https://*.adtrafficquality.google; "
-        )
+        connect_src = "'self' https: https://pagead2.googlesyndication.com https://*.googlesyndication.com"
+        frame_src = "frame-src 'self' https:; "
+        extra_directives = "worker-src 'self' blob: https:; media-src 'self' blob: data: https:; object-src 'none'; "
         referrer_policy = "strict-origin-when-cross-origin"
     else:
         img_src = "'self' blob: data:"
@@ -333,6 +320,7 @@ def build_security_headers() -> Tuple[Dict[str, str], bool]:
         script_src = "'self'"
         connect_src = "'self'"
         frame_src = ""
+        extra_directives = "object-src 'none'; "
         referrer_policy = "no-referrer"
 
     headers: Dict[str, str] = {
@@ -347,6 +335,7 @@ def build_security_headers() -> Tuple[Dict[str, str], bool]:
             f"script-src {script_src}; "
             f"connect-src {connect_src}; "
             f"{frame_src}"
+            f"{extra_directives}"
             f"frame-ancestors {frame_policy}; "
             "base-uri 'self'"
         ),
