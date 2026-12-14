@@ -26,6 +26,46 @@
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>https://visapassportimage.com/us-ds160-visa-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/india-passport-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/pan-upsc-50kb-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/uk-passport-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/schengen-visa-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/canada-ircc-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/australia-visa-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://visapassportimage.com/uae-visa-photo</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
     <loc>https://visapassportimage.com/privacy</loc>
     <changefreq>yearly</changefreq>
     <priority>0.4</priority>

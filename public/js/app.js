@@ -287,6 +287,8 @@ function resolveInitialMode() {
   const qMode = (params.get('mode') || '').toLowerCase();
   if (['converter', 'studio', 'passport', 'verify'].includes(qMode)) return qMode;
 
+  if (document.querySelector('meta[name="vpi-preset"]')) return 'passport';
+
   const p = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase();
   if (p === '/passport') return 'passport';
   if (p === '/studio') return 'studio';
@@ -1126,6 +1128,15 @@ async function bootstrap() {
       downloader,
       showToast,
     });
+
+    const presetMeta = document.querySelector('meta[name="vpi-preset"]')?.getAttribute('content') || '';
+    if (presetMeta.includes(':')) {
+      const [cc, specId] = presetMeta.split(':');
+      if (cc && specId) {
+        passportStudio.selectCountry(cc);
+        passportStudio.selectSpec(specId);
+      }
+    }
 
     verifyStudio = new VerifyPhotoController({
       countries: passportData.countries || [],

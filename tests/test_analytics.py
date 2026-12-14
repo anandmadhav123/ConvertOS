@@ -231,10 +231,23 @@ def main() -> None:
             st_vf_pg, raw_vf_pg, _ = req(base, "GET", "/verify")
             assert st_vf_pg == 200 and b'rel="canonical" href="https://visapassportimage.com/verify"' in raw_vf_pg
             assert req(base, "HEAD", "/verify")[0] == 200
-            assert b"visapassportimage.com/sitemap.xml" in req(base, "GET", "/robots.txt")[1]
+            robots_raw = req(base, "GET", "/robots.txt")[1]
+            assert b"visapassportimage.com/sitemap.xml" in robots_raw
+            assert b"OAI-SearchBot" in robots_raw and b"Claude-SearchBot" in robots_raw
+            st_llms, raw_llms, _ = req(base, "GET", "/llms.txt")
+            assert st_llms == 200 and b"VisaPassportImage" in raw_llms and b"/us-ds160-visa-photo" in raw_llms
+            assert req(base, "HEAD", "/llms.txt")[0] == 200
+            st_us, raw_us, _ = req(base, "GET", "/us-ds160-visa-photo")
+            assert st_us == 200
+            assert b'rel="canonical" href="https://visapassportimage.com/us-ds160-visa-photo"' in raw_us
+            assert b'name="vpi-preset" content="US:us-passport-visa"' in raw_us
+            assert b'"@type": "HowTo"' in raw_us
+            assert req(base, "HEAD", "/pan-upsc-50kb-photo")[0] == 200
             sitemap_raw = req(base, "GET", "/sitemap.xml")[1]
             assert b"<loc>https://visapassportimage.com/passport</loc>" in sitemap_raw
             assert b"<loc>https://visapassportimage.com/verify</loc>" in sitemap_raw
+            assert b"<loc>https://visapassportimage.com/us-ds160-visa-photo</loc>" in sitemap_raw
+            assert b"<loc>https://visapassportimage.com/pan-upsc-50kb-photo</loc>" in sitemap_raw
             assert req(base, "GET", "/og-image.png")[0] == 200
             assert req(base, "GET", "/privacy")[0] == 200
             assert req(base, "GET", "/terms")[0] == 200
@@ -250,9 +263,9 @@ def main() -> None:
             st_sum, raw_sum, _ = req(base, "GET", "/api/analytics/summary?days=30", headers={"Authorization": f"Bearer {token}"})
             assert st_sum == 200
             summary = json.loads(raw_sum)
-            assert summary["users"]["uniqueWindow"] == 5, f"Expected 5 unique users, got {summary['users']}"
-            assert summary["users"]["dauToday"] == 5
-            assert summary["users"]["totalVisits"] == 5
+            assert summary["users"]["uniqueWindow"] == 6, f"Expected 6 unique users, got {summary['users']}"
+            assert summary["users"]["dauToday"] == 6
+            assert summary["users"]["totalVisits"] == 6
 
             sec_map = {s["section"]: s for s in summary["sections"]}
             assert sec_map["converter"]["uniqueUsers"] == 1

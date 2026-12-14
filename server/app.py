@@ -129,9 +129,80 @@ mimetypes.add_type("image/heic", ".heic")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("application/xml", ".xml")
+mimetypes.add_type("text/plain", ".txt")
+
+SEO_COUNTRY_ROUTES: Dict[str, Dict[str, str]] = {
+    "/us-ds160-visa-photo": {
+        "preset": "US:us-passport-visa",
+        "title": "US DS-160 & Passport Photo Maker (2×2 in, 600×600 px, ≤240 KB) | VisaPassportImage",
+        "description": "Free online US DS-160 visa & US passport photo maker. Exact 2×2 inch (600×600 px), 300 DPI, 20–240 KB CEAC compliant, white background changer, 4×6 print sheet & Quality Gate verified — no watermarks.",
+        "name": "US DS-160 & Passport Photo (2×2 in, ≤240 KB)",
+    },
+    "/india-passport-photo": {
+        "preset": "IN:in-passport",
+        "title": "Indian Passport Photo Maker (35×45 mm, 630×810 px, Passport Seva) | VisaPassportImage",
+        "description": "Create Passport Seva & MEA compliant Indian passport photos online free. Exact 35×45 mm (630×810 px), 300 DPI, plain white background changer, biometric eye-line guide & 4×6 printable sheet.",
+        "name": "Indian Passport Seva Photo (35×45 mm, 630×810 px)",
+    },
+    "/pan-upsc-50kb-photo": {
+        "preset": "IN:in-govt-50kb",
+        "title": "PAN Card, UPSC & SSC Photo Maker Under 50 KB (35×45 mm) | VisaPassportImage",
+        "description": "Free online PAN card, NSDL, UPSC & SSC photo resizer and compressor strictly under 50 KB (10–50 KB, 413×531 px, 300 DPI). Verified output certificate, EXIF stripped & zero watermarks.",
+        "name": "India PAN / UPSC / SSC Photo (≤50 KB Strict)",
+    },
+    "/uk-passport-photo": {
+        "preset": "UK:uk-passport-visa",
+        "title": "UK Passport & GOV.UK Visa Photo Maker (600×750 px, 35×45 mm) | VisaPassportImage",
+        "description": "Make GOV.UK compliant UK passport and visa digital photos online free. Exact 600×750 px (35×45 mm), 300 DPI, light grey or cream background changer & verified file compliance.",
+        "name": "UK GOV.UK Passport & Visa Photo (600×750 px)",
+    },
+    "/schengen-visa-photo": {
+        "preset": "EU:eu-schengen",
+        "title": "Schengen Visa & EU Passport Photo Maker (35×45 mm ICAO) | VisaPassportImage",
+        "description": "Free ICAO compliant Schengen visa photo maker for VFS, France, Germany, Italy & Spain. Exact 35×45 mm (413×531 px), 300 DPI, light grey/white backdrop & 4×6 printable sheet.",
+        "name": "Schengen Visa ICAO Photo (35×45 mm)",
+    },
+    "/canada-ircc-photo": {
+        "preset": "CA:ca-ircc-visa",
+        "title": "Canada IRCC Visa & PR Digital Photo Maker (420×540 px, 60–240 KB) | VisaPassportImage",
+        "description": "Create Canada IRCC digital visa & PR photos online free. Exact 420×540 px (35×45 mm), strict 60–240 KB size compliance, white background changer & Quality Gate verification.",
+        "name": "Canada IRCC Digital Visa & PR Photo (60–240 KB)",
+    },
+    "/australia-visa-photo": {
+        "preset": "AU:au-passport-visa",
+        "title": "Australia Passport & ImmiAccount Visa Photo Maker (35×45 mm) | VisaPassportImage",
+        "description": "Free online Australia passport & ImmiAccount digital photo maker. Exact 35×45 mm (413×531 px), 300 DPI, plain white/light grey backdrop & Quality Gate verified JPEG.",
+        "name": "Australia ImmiAccount & Passport Photo (35×45 mm)",
+    },
+    "/uae-visa-photo": {
+        "preset": "AE:ae-visa",
+        "title": "UAE Dubai Visa & Emirates ID Photo Maker (43×55 mm, 508×650 px) | VisaPassportImage",
+        "description": "Create ICP & GDRFA Dubai compliant UAE visa & Emirates ID photos online free. Exact 43×55 mm (508×650 px), 300 DPI, pure white background changer & ≤300 KB compliance.",
+        "name": "UAE Visa & Emirates ID Photo (43×55 mm)",
+    },
+}
+
+SEO_TOOL_ROUTES: Dict[str, Dict[str, str]] = {
+    "/verify": {
+        "title": "Verify Passport & Visa Photo Online Free · Instant Compliance Audit | VisaPassportImage",
+        "description": "Upload any WhatsApp, camera, or exported photo to verify exact pixels, DPI, KB cap, magic-byte format, and EXIF privacy against 12 country embassy specs or custom rules, then Auto-Fix in 1 click.",
+        "name": "Verify Passport & Visa Photo Compliance",
+    },
+    "/converter": {
+        "title": "Free Image Resizer, Exact-KB Compressor & Format Converter | VisaPassportImage",
+        "description": "Resize images to exact dimensions, compress to target KB (20 KB, 50 KB, 240 KB), convert WebP/AVIF/JPG/PNG/HEIC/PDF, or merge multiple scans into a PDF — Quality Gate verified, no watermarks.",
+        "name": "Resize, Exact-KB Compress & Convert Images",
+    },
+    "/studio": {
+        "title": "Free Online Studio Image Editor · Crop, Remove Backdrop & Redact | VisaPassportImage",
+        "description": "Crop exact aspect ratios, replace solid backgrounds with any color, blur/pixelate sensitive ID numbers, add watermarks, and inspect EXIF metadata free with 1-hour auto-deletion.",
+        "name": "Studio Image Editor",
+    },
+}
+
 
 def _render_seo_html(filepath: Path, canonical_path: str = "/") -> bytes:
-    """Render an HTML page with route canonical link and optional Search Console / AdSense tags."""
+    """Render an HTML page with route canonical link, country/tool SEO tags, JSON-LD, and optional AdSense tags."""
     raw = filepath.read_text(encoding="utf-8")
     canon_url = f"{PUBLIC_CANONICAL_ORIGIN}{canonical_path}"
     raw = raw.replace(
@@ -143,7 +214,70 @@ def _render_seo_html(filepath: Path, canonical_path: str = "/") -> bytes:
         f'<meta property="og:url" content="{html.escape(canon_url, quote=True)}" />',
     )
 
+    route_meta = SEO_COUNTRY_ROUTES.get(canonical_path) or SEO_TOOL_ROUTES.get(canonical_path)
     head_parts = []
+    if route_meta and filepath.name == "index.html":
+        t_esc = html.escape(route_meta["title"], quote=True)
+        d_esc = html.escape(route_meta["description"], quote=True)
+        raw = re.sub(r"<title>.*?</title>", f"<title>{t_esc}</title>", raw, count=1, flags=re.S)
+        raw = re.sub(
+            r'<meta name="description" content="[^"]*" />',
+            f'<meta name="description" content="{d_esc}" />',
+            raw,
+            count=1,
+        )
+        raw = re.sub(
+            r'<meta property="og:title" content="[^"]*" />',
+            f'<meta property="og:title" content="{t_esc}" />',
+            raw,
+            count=1,
+        )
+        raw = re.sub(
+            r'<meta property="og:description" content="[^"]*" />',
+            f'<meta property="og:description" content="{d_esc}" />',
+            raw,
+            count=1,
+        )
+        raw = re.sub(
+            r'<meta name="twitter:title" content="[^"]*" />',
+            f'<meta name="twitter:title" content="{t_esc}" />',
+            raw,
+            count=1,
+        )
+        raw = re.sub(
+            r'<meta name="twitter:description" content="[^"]*" />',
+            f'<meta name="twitter:description" content="{d_esc}" />',
+            raw,
+            count=1,
+        )
+        if route_meta.get("preset"):
+            head_parts.append(
+                f'<meta name="vpi-preset" content="{html.escape(route_meta["preset"], quote=True)}" />'
+            )
+            page_ld = {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "BreadcrumbList",
+                        "itemListElement": [
+                            {"@type": "ListItem", "position": 1, "name": "VisaPassportImage", "item": f"{PUBLIC_CANONICAL_ORIGIN}/"},
+                            {"@type": "ListItem", "position": 2, "name": route_meta["name"], "item": canon_url},
+                        ],
+                    },
+                    {
+                        "@type": "HowTo",
+                        "name": f"How to create a {route_meta['name']} online",
+                        "description": route_meta["description"],
+                        "step": [
+                            {"@type": "HowToStep", "name": "Upload portrait photo", "text": "Upload a front-facing portrait photo from your phone or computer."},
+                            {"@type": "HowToStep", "name": "Align with biometric guide", "text": "Center eyes and head inside the biometric oval and optionally switch the background color to pure white or off-white."},
+                            {"@type": "HowToStep", "name": "Verify & download", "text": "Generate your Quality Gate verified JPEG (plus optional 4x6 printable sheet) with zero watermarks."},
+                        ],
+                    },
+                ],
+            }
+            head_parts.append(f'<script type="application/ld+json">{json.dumps(page_ld, ensure_ascii=False)}</script>')
+
     if GOOGLE_SITE_VERIFICATION:
         head_parts.append(
             f'<meta name="google-site-verification" content="{html.escape(GOOGLE_SITE_VERIFICATION, quote=True)}" />'
@@ -632,14 +766,16 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
                 self._send_bytes(HTTPStatus.OK, fp.read_bytes(), "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
                 return
 
-        if path in ("/", "", "/passport", "/studio", "/converter", "/verify", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/og-image.png"):
+        if path in ("/", "", "/passport", "/studio", "/converter", "/verify", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/llms.txt", "/og-image.png") or path in SEO_COUNTRY_ROUTES:
             if path in ("/privacy", "/terms"):
                 html_file = PUBLIC_DIR / f"{path.lstrip('/')}.html"
                 body = _render_seo_html(html_file, canonical_path=path)
                 self._send_bytes(HTTPStatus.OK, body, "text/html; charset=utf-8", cache_control="no-cache", head_only=True)
-            elif path in ("/robots.txt", "/sitemap.xml", "/og-image.png"):
+            elif path in ("/robots.txt", "/sitemap.xml", "/llms.txt", "/og-image.png"):
                 fp = PUBLIC_DIR / path.lstrip("/")
                 ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+                if path in ("/robots.txt", "/llms.txt"):
+                    ctype = "text/plain; charset=utf-8"
                 self._send_bytes(HTTPStatus.OK, fp.read_bytes(), ctype, cache_control="public, max-age=3600", head_only=True)
             else:
                 canon = "/" if path in ("/", "") else path
@@ -907,7 +1043,15 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
             return
 
         # Serve static frontend files from public/ (issue signed session cookie on SPA/index load)
-        app_mode_routes = {"/": None, "": None, "/passport": "passport", "/studio": "studio", "/converter": "converter", "/verify": "verify"}
+        app_mode_routes: Dict[str, Optional[str]] = {
+            "/": None,
+            "": None,
+            "/passport": "passport",
+            "/studio": "studio",
+            "/converter": "converter",
+            "/verify": "verify",
+            **{slug: "passport" for slug in SEO_COUNTRY_ROUTES},
+        }
         is_app_route = path in app_mode_routes
         rel = "index.html" if is_app_route else path.lstrip("/")
         target = (PUBLIC_DIR / rel).resolve()

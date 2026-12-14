@@ -1,3 +1,33 @@
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /analytics
+
 User-agent: *
 Allow: /
 Disallow: /api/
