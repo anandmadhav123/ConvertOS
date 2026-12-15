@@ -2595,7 +2595,7 @@ button, a, [role="button"], input, select {
   border-radius: var(--radius-md);
   background: transparent;
   border: 1px solid transparent;
-  max-height: 112px;
+  max-height: 124px;
   overflow: hidden;
   text-align: center;
   position: relative;
@@ -2632,7 +2632,7 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
 @media (max-width: 600px) {
   .ad-slot-shell {
     max-width: 100%;
-    max-height: 76px;
+    max-height: 124px;
   }
 }
 

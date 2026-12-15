@@ -21,12 +21,5 @@ if (adIns) {
     const obs = new MutationObserver(syncAdState);
     obs.observe(adIns, { attributes: true, attributeFilter: ['data-ad-status'] });
     syncAdState();
-
-    // If AdSense script is blocked or does not fill within 5s, keep shell collapsed
-    setTimeout(() => {
-      if (adIns.getAttribute('data-ad-status') !== 'filled') {
-        adShell.classList.add('ad-unfilled');
-      }
-    }, 5000);
   }
 }
