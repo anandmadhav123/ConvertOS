@@ -726,9 +726,32 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _health_payload(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "engine": "Pillow + macOS CoreGraphics" if HAS_SIPS else "Pillow",
+            "storageBackend": storage.name,
+            "persistence": "sqlite-wal",
+            "analyticsPersistence": analytics.backend,
+            "retentionMinutes": max(1, state.retention_seconds // 60),
+            "sessionIsolation": True,
+            "magicByteValidation": True,
+            "maxUploadBytes": MAX_UPLOAD_BYTES,
+            "maxUploadMb": MAX_UPLOAD_BYTES // (1024 * 1024),
+            "resumableUpload": True,
+            "resumableDownload": True,
+            "heicSupported": HAS_SIPS,
+            "inputFormats": list(available_input_kinds()),
+            "formats": [f["id"] for f in FORMAT_DEFINITIONS],
+        }
+
     def do_HEAD(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path == "/api/health":
+            body = json.dumps(self._health_payload()).encode("utf-8")
+            self._send_bytes(HTTPStatus.OK, body, "application/json; charset=utf-8", cache_control="no-store", head_only=True)
+            return
         m = re.fullmatch(rf"/api/outputs/({ID})/download", path)
         if m:
             conv_id = m.group(1)
@@ -798,27 +821,7 @@ class ConvertOSHandler(BaseHTTPRequestHandler):
 
         if path == "/api/health":
             _, set_cookie = self._resolve_caller_session(issue_if_missing=True)
-            self._send_json(
-                HTTPStatus.OK,
-                {
-                    "ok": True,
-                    "engine": "Pillow + macOS CoreGraphics" if HAS_SIPS else "Pillow",
-                    "storageBackend": storage.name,
-                    "persistence": "sqlite-wal",
-                    "analyticsPersistence": analytics.backend,
-                    "retentionMinutes": max(1, state.retention_seconds // 60),
-                    "sessionIsolation": True,
-                    "magicByteValidation": True,
-                    "maxUploadBytes": MAX_UPLOAD_BYTES,
-                    "maxUploadMb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                    "resumableUpload": True,
-                    "resumableDownload": True,
-                    "heicSupported": HAS_SIPS,
-                    "inputFormats": list(available_input_kinds()),
-                    "formats": [f["id"] for f in FORMAT_DEFINITIONS],
-                },
-                set_cookie=set_cookie,
-            )
+            self._send_json(HTTPStatus.OK, self._health_payload(), set_cookie=set_cookie)
             return
 
         if path == "/api/metrics":

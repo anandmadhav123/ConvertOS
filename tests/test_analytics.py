@@ -83,7 +83,8 @@ def main() -> None:
             else:
                 raise RuntimeError("Server failed to boot")
 
-            # Auth checks on analytics endpoints
+            # Auth checks on analytics endpoints & HEAD /api/health monitor probe
+            assert req(base, "HEAD", "/api/health")[0] == 200
             assert req(base, "GET", "/api/analytics/summary")[0] == 401
             assert req(base, "GET", "/api/analytics/export.csv")[0] == 401
             assert req(base, "GET", "/api/analytics/summary", headers={"Authorization": "Bearer wrong"})[0] == 401
